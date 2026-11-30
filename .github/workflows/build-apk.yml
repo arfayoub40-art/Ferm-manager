@@ -28,8 +28,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Sync Android project
-        run: npx cap sync android
+      name: Add Android platform
+      run: npx add android
+
+      name: sync Android project
+      run: npx cap sync android
 
       - name: Build APK
         run: |
