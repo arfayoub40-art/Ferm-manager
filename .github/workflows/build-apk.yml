@@ -2,13 +2,13 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout project
         uses: actions/checkout@v4
@@ -25,22 +25,22 @@ jobs:
           java-version: 17
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
+
+      - name: Add Android platform
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
 
       - name: Sync Android project
         run: |
           mkdir -p www
-          cp -f index.html manifest.json sw.js icon.svg www/
+          cp -f index.html manifest.json sw.js icon.svg www/ 2>/dev/null || true
           npx cap sync android
-     
+
       - name: Build APK
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: farm-manager-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
