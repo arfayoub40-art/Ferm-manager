@@ -27,12 +27,12 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Add Android platform
-        run: npx cap add android
-
       - name: Sync Android project
-        run: npx cap sync android mkdir -p www cp -f index.html manifest.json sw.js incon.svg www/
-
+        run: |
+          mkdir -p www
+          cp -f index.html manifest.json sw.js icon.svg www/
+          npx cap sync android
+     
       - name: Build APK
         run: |
           cd android
