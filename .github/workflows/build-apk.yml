@@ -39,6 +39,11 @@ jobs:
           cp -f index.html manifest.json sw.js icon.svg www/ 2>/dev/null || true
           npx cap sync android
 
+- name: Copy google-services.json
+        run: |
+          mkdir -p android/app
+          cp google-services.json android/app/google-services.json
+          
       - name: Build APK
         run: |
           cd android
