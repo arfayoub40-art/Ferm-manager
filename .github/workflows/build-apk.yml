@@ -9,51 +9,48 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout project
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: "20"
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: 21
+          distribution: "temurin"
+          java-version: "21"
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci || npm install
 
-      - name: Add Android platform
-        run: |
-          if [ ! -d "android" ]; then
-            npx cap add android
-          fi
-
-      - name: Sync Android project
+      - name: Prepare web assets
         run: |
           mkdir -p www
           cp -f index.html manifest.json sw.js icon.svg www/ 2>/dev/null || true
+          cp -r icons www/ 2>/dev/null || true
           npx cap sync android
 
-- name: "Copy google-services.json"
-
+      - name: "Copy google-services.json"
         run: |
-          mkdir -p android/app
-          cp google-services.json android/app/google-services.json
-          
-      - name: Build APK
+          if [ -f google-services.json ]; then
+            mkdir -p android/app
+            cp -f google-services.json android/app/google-services.json
+          fi
+
+      - name: "Build APK"
         run: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: Upload APK
+      - name: "Upload APK"
         uses: actions/upload-artifact@v4
         with:
-          name: Ferm-Manager-APK
-          path: android/app/build/outputs/apk/debug/*.apk
+          name: "Ferm-Manager-APK"
+          path: "android/app/build/outputs/apk/debug/*.apk"
           if-no-files-found: error
