@@ -1,0 +1,6 @@
+{
+	"appId": "dz.agri.manager",
+	"appName": "التسيير الفلاحي",
+	"webDir": "www",
+	"bundledWebRuntime": false
+}
