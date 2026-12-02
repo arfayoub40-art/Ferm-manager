@@ -33,6 +33,9 @@ jobs:
           mkdir -p www
           cp -f index.html manifest.json sw.js icon.svg www/ 2>/dev/null || true
           cp -r icons www/ 2>/dev/null || true
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
           npx cap sync android
 
       - name: "Copy google-services.json"
