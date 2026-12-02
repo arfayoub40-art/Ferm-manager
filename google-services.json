@@ -1,21 +1,21 @@
 {
   "project_info": {
-    "project_number": "1000846829347",
-    "project_id": "ferm-manager",
-    "storage_bucket": "ferm-manager.firebasestorage.app"
+    "project_number": "247788813445",
+    "project_id": "ferm-manager-dz",
+    "storage_bucket": "ferm-manager-dz.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:1000846829347:android:60b837e008d8e6057ace96",
+        "mobilesdk_app_id": "1:247788813445:android:41064f4ce9727702bf7dec",
         "android_client_info": {
-          "package_name": "com.farmmanager.dz"
+          "package_name": "com.fermmanager.dz"
         }
       },
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyCIQ0miFsvMxbTloYWSsdcO0mlpRWYVutE"
+          "current_key": "AIzaSyA8KiJN7YUzY8JQEKMLXSPnl3bk4KM9i_8"
         }
       ],
       "services": {
