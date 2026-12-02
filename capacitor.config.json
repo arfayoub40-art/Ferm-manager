@@ -1,5 +1,5 @@
 {
-  "appld:"com.fermmanager.dz,
+  "appld:"com.fermmanager.dz",
   "appName": "التسيير الفلاحي",
   "webDir": "www",
   "bundledWebRuntime": false
