@@ -1,0 +1,18 @@
+{
+  "name": "التسيير الفلاحي",
+  "short_name": "التسيير الفلاحي",
+  "description": "إدارة الفلاحين والمخزون والطلبات والمتابعة الزراعية",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f7f3",
+  "theme_color": "#176b45",
+  "lang": "ar",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
