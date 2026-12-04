@@ -9,7 +9,6 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
-<script src="auth-rbac.js"></script>
 <script>
 // ضع بيانات مشروع Firebase الحقيقية هنا من Firebase Console > Project settings > Your apps.
 const firebaseConfig = {
@@ -33,39 +32,58 @@ function showAuthMessage(m){const el=document.getElementById('authMsg');if(el)el
 function stopCloudListeners(){unsubscribeCloud.forEach(fn=>{try{fn()}catch{}});unsubscribeCloud=[];}
 let companyUid=null,currentRole='admin',currentPermissions=['all'];
 async function startCloudListeners(user){
-  stopCloudListeners(); activeUser=user; cloudReady=false;
+  stopCloudListeners();
+  activeUser=user;
+  cloudReady=false;
+  companyUid=null;
+  currentRole='blocked';
+  currentPermissions=[];
   showAuthMessage('تم تسجيل الدخول بنجاح، جارٍ التحقق من صلاحيات الحساب...');
   setSyncState('جارٍ التحقق من الحساب...',false);
+
   try{
-    const directoryRef=window.firebaseDb.collection('team_directory').doc(encodeURIComponent((user.email||'').toLowerCase()));
-    // لا نسمح بتجاوز فشل التحقق من العضوية؛ المهلة تمنع بقاء شاشة الدخول معلّقة إلى ما لا نهاية.
-    const membership=await Promise.race([
-      directoryRef.get(),
-      new Promise((_,reject)=>setTimeout(()=>reject(new Error('membership-timeout')),15000))
+    // أولاً: لا يُمنح دور المدير إلا إذا كان سجل المستخدم نفسه موجوداً ويحمل role=admin.
+    const userRef=window.firebaseDb.collection('users').doc(user.uid);
+    const userSnapshot=await Promise.race([
+      userRef.get(),
+      new Promise((_,reject)=>setTimeout(()=>reject(new Error('account-check-timeout')),15000))
     ]);
-    if(membership.exists){
-      const m=membership.data()||{};
-      if(!m.ownerUid) throw new Error('membership-invalid');
-      companyUid=m.ownerUid; currentRole=m.role||'worker'; currentPermissions=Array.isArray(m.permissions)?m.permissions:[];
+
+    if(userSnapshot.exists && (userSnapshot.data()||{}).role==='admin'){
+      companyUid=user.uid;
+      currentRole='admin';
+      currentPermissions=['all'];
     }else{
-      // الحساب الذي لا يوجد له سجل عامل في الدليل يُعامل كمالك الشركة كما في النسخة الأصلية.
-      companyUid=user.uid; currentRole='admin'; currentPermissions=['all'];
+      // حساب العامل: يجب أن يطابق UID المسجل في team_directory، وليس البريد فقط.
+      const email=(user.email||'').trim().toLowerCase();
+      if(!email) throw new Error('membership-invalid');
+      const directoryRef=window.firebaseDb.collection('team_directory').doc(encodeURIComponent(email));
+      const membership=await Promise.race([
+        directoryRef.get(),
+        new Promise((_,reject)=>setTimeout(()=>reject(new Error('membership-timeout')),15000))
+      ]);
+      if(!membership.exists) throw new Error('account-not-authorized');
+      const m=membership.data()||{};
+      if(m.uid!==user.uid || !m.ownerUid || !m.role || !Array.isArray(m.permissions)){
+        throw new Error('membership-invalid');
+      }
+      companyUid=m.ownerUid;
+      currentRole=m.role;
+      currentPermissions=m.permissions;
     }
   }catch(e){
     console.error('تعذر التحقق من صلاحيات المستخدم',e);
-    companyUid=null; currentRole='blocked'; currentPermissions=[];
-    const msg=e.message==='membership-timeout'
-      ? 'تأخر الاتصال بقاعدة البيانات أثناء التحقق من الصلاحيات. تحقق من الإنترنت وقواعد Firestore ثم أعد المحاولة.'
-      : e.message==='membership-invalid'
-        ? 'بيانات عضوية الحساب غير مكتملة. اطلب من مدير الشركة مراجعة حسابك.'
-        : 'تم تسجيل الدخول، لكن تعذر التحقق من صلاحيات الحساب. راجع اتصال الإنترنت وقواعد Firestore ثم أعد المحاولة.';
-    showAuthMessage(msg); setSyncState('تعذر التحقق من الصلاحيات',false);
-    document.getElementById('authScreen').style.display='flex';
-    document.getElementById('appMain').style.display='none';
-    return;
-  }
-  if(currentRole==='blocked'){
-    showAuthMessage('هذا الحساب غير مخوّل بالدخول. تواصل مع مدير الشركة.');
+    companyUid=null;
+    currentRole='blocked';
+    currentPermissions=[];
+    const messages={
+      'account-check-timeout':'تأخر الاتصال بقاعدة البيانات أثناء التحقق من الحساب. تحقق من الإنترنت وقواعد Firestore ثم أعد المحاولة.',
+      'membership-timeout':'تأخر الاتصال بقاعدة البيانات أثناء التحقق من العضوية. تحقق من الإنترنت وقواعد Firestore ثم أعد المحاولة.',
+      'membership-invalid':'بيانات عضوية الحساب غير مكتملة أو لا تطابق هذا الحساب. راجع مدير الشركة.',
+      'account-not-authorized':'هذا الحساب غير مسجل كمدير أو كعامل مخوّل. إذا كنت تستعمل بريد المدير، تأكد أنك تدخل بالحساب الصحيح غير المكرر.'
+    };
+    showAuthMessage(messages[e.message] || 'تم تسجيل الدخول إلى Firebase، لكن تعذر التحقق من صلاحيات الحساب. راجع قواعد Firestore واتصال الإنترنت.');
+    setSyncState('تعذر التحقق من الصلاحيات',false);
     document.getElementById('authScreen').style.display='flex';
     document.getElementById('appMain').style.display='none';
     return;
@@ -75,114 +93,65 @@ async function startCloudListeners(user){
   const names=['land_plots','farmers','farmer_files','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records'];
   const labels={land_plots:'سجل القطع',farmers:'الفلاحون',farmer_files:'ملفات الفلاحين',products:'المنتجات والمخزون',orders:'الطلبيات',order_lines:'تفاصيل الطلبيات',distributions:'التوزيعات',entries:'دخول المخزن',exits:'التحويلات',field_visits:'المتابعة الفلاحية',fertilizer_programs:'برامج التسميد',pv_records:'محاضر PV'};
   const seen=new Set(),failed=new Set();
-  // الدخول للواجهة بعد التحقق من الحساب، دون انتظار كل مجموعات البيانات.
   document.getElementById('authScreen').style.display='none';
   document.getElementById('appMain').style.display='block';
   document.getElementById('userEmail').textContent=(user.email||'')+' — '+(currentRole==='admin'?'مدير':'عامل');
-  showAuthMessage(''); setSyncState('تم الدخول — جارٍ تحميل البيانات...',false);
+  showAuthMessage('');
+  setSyncState('تم الدخول — جارٍ تحميل البيانات...',false);
   render();
+
   names.forEach(name=>{
     const unsub=root.doc(name).collection('records').onSnapshot(snapshot=>{
-      const items=snapshot.docs.map(doc=>doc.data()); farmCache[name]=items; cacheLocal(name,items);
+      const items=snapshot.docs.map(doc=>doc.data());
+      farmCache[name]=items;
+      cacheLocal(name,items);
       failed.delete(name);
       if(!seen.has(name)){
         seen.add(name);
         if(snapshot.empty){
-          let legacy=[];try{legacy=JSON.parse(localStorage.getItem('farm_'+name)||'[]')}catch{}
+          let legacy=[];
+          try{legacy=JSON.parse(localStorage.getItem('farm_'+name)||'[]')}catch{}
           if(Array.isArray(legacy)&&legacy.length){
-            legacy.forEach(item=>{if(item&&item.id)root.doc(name).collection('records').doc(String(item.id)).set(item).catch(err=>console.error('ترحيل البيانات المحلية',name,err));});
+            legacy.forEach(item=>{
+              if(item&&item.id){
+                root.doc(name).collection('records').doc(String(item.id)).set(item)
+                  .catch(err=>console.error('ترحيل البيانات المحلية',name,err));
+              }
+            });
           }
         }
       }
       cloudReady=seen.size===names.length;
-      if(failed.size){setSyncState('المزامنة تعمل مع أخطاء في: '+[...failed].map(n=>labels[n]||n).join('، '),false);}
-      else if(cloudReady){setSyncState(navigator.onLine?'متصل — تمت مزامنة البيانات':'دون اتصال — البيانات المحفوظة محلياً',navigator.onLine);}
-      else{setSyncState('متصل — جارٍ تحميل البيانات ('+seen.size+'/'+names.length+')',navigator.onLine);}
+      if(failed.size){
+        setSyncState('المزامنة تعمل مع أخطاء في: '+[...failed].map(n=>labels[n]||n).join('، '),false);
+      }else if(cloudReady){
+        setSyncState(navigator.onLine?'متصل — تمت مزامنة البيانات':'دون اتصال — البيانات المحفوظة محلياً',navigator.onLine);
+      }else{
+        setSyncState('متصل — جارٍ تحميل البيانات ('+seen.size+'/'+names.length+')',navigator.onLine);
+      }
       render();
     },err=>{
       console.error('خطأ قراءة المجموعة '+name,err);
       failed.add(name);
       const reason=err&&err.code==='permission-denied'?'صلاحيات Firestore غير كافية':'تعذر الاتصال أو قراءة البيانات';
       setSyncState('خطأ في '+(labels[name]||name)+': '+reason,false);
-      // لا نعيد المستخدم إلى شاشة الدخول بسبب فشل مجموعة بيانات واحدة.
     });
     unsubscribeCloud.push(unsub);
   });
-}
-function startApp(){
-  if(!firebaseConfigured){showAuthMessage('لم تُضف بيانات Firebase بعد. افتح الملف وابحث عن firebaseConfig ثم ضع بيانات مشروعك الحقيقية.');return;}
-  const loginBtn=document.getElementById('loginBtn');
-  loginBtn.onclick=async()=>{
-    const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;
-    if(!email||!password){showAuthMessage('أدخل البريد الإلكتروني وكلمة المرور.');return;}
-    if(loginBtn.disabled)return;
-    loginBtn.disabled=true;loginBtn.textContent='جارٍ التحقق...';
-    showAuthMessage('جارٍ الاتصال بخدمة تسجيل الدخول في Firebase...');
-    let timedOut=false;
-    const timer=setTimeout(()=>{
-      timedOut=true;
-      showAuthMessage('تأخر رد Firebase أكثر من 20 ثانية. تحقق من الإنترنت، ثم تأكد أن Email/Password مفعّل في Firebase Authentication وأن نطاق الموقع موجود في Authorized domains.');
-      loginBtn.disabled=false;loginBtn.textContent='تسجيل الدخول';
-    },20000);
-    try{
-      await firebase.auth().signInWithEmailAndPassword(email,password);
-      clearTimeout(timer);
-      showAuthMessage('تم قبول بيانات الدخول، جارٍ فتح التطبيق والتحقق من الصلاحيات...');
-    }catch(e){
-      clearTimeout(timer);
-      showAuthMessage(authError(e));
-    }finally{
-      if(!timedOut){loginBtn.disabled=false;loginBtn.textContent='تسجيل الدخول';}
-    }
-  };
-  document.getElementById('registerBtn').onclick=()=>{const email=document.getElementById('authEmail').value.trim(),password=document.getElementById('authPassword').value;if(!email||password.length<6){showAuthMessage('أدخل بريداً صحيحاً وكلمة مرور من 6 أحرف على الأقل.');return;}showAuthMessage('جارٍ إنشاء الحساب...');firebase.auth().createUserWithEmailAndPassword(email,password).catch(e=>showAuthMessage(authError(e)));};
-  document.getElementById('logoutBtn').onclick=()=>firebase.auth().signOut();
-  firebase.auth().onAuthStateChanged(user=>{
-    if(user){
-      document.getElementById('authScreen').style.display='flex';
-      document.getElementById('appMain').style.display='none';
-      showAuthMessage('تم تسجيل الدخول، جارٍ تجهيز بيانات الشركة...');
-      startCloudListeners(user).catch(e=>{console.error('تهيئة التطبيق بعد تسجيل الدخول',e);showAuthMessage('تم تسجيل الدخول لكن تعذر تشغيل التطبيق: '+(e.message||'خطأ غير معروف'));});
-    }else{
-      stopCloudListeners();activeUser=null;companyUid=null;currentRole='admin';currentPermissions=['all'];
-      document.getElementById('authScreen').style.display='flex';
-      document.getElementById('appMain').style.display='none';
-      document.getElementById('userEmail').textContent='';
-    }
-  },err=>{
-    console.error('Firebase Auth state error',err);
-    showAuthMessage('تعذر الاتصال بخدمة تسجيل الدخول: '+authError(err));
-  });
-  window.addEventListener('online',()=>setSyncState('متصل — تتم مزامنة التغييرات',true));window.addEventListener('offline',()=>setSyncState('دون اتصال — الحفظ محلي',false));
 }
 function authError(e){const map={'auth/invalid-email':'البريد الإلكتروني غير صحيح.','auth/user-not-found':'لا يوجد حساب بهذا البريد.','auth/wrong-password':'كلمة المرور غير صحيحة.','auth/invalid-credential':'البريد الإلكتروني أو كلمة المرور غير صحيحة.','auth/email-already-in-use':'هذا البريد مسجل مسبقاً.','auth/weak-password':'كلمة المرور ضعيفة.','auth/network-request-failed':'تحقق من اتصال الإنترنت.','auth/too-many-requests':'محاولات كثيرة؛ انتظر قليلاً ثم أعد المحاولة.','auth/operation-not-allowed':'تسجيل الدخول بالبريد غير مفعّل في إعدادات Firebase.','auth/user-disabled':'هذا الحساب معطّل.','auth/invalid-api-key':'مفتاح Firebase غير صحيح.','auth/app-not-authorized':'هذا التطبيق غير مصرّح له في Firebase.'};return map[e.code]||('حدث خطأ: '+(e.message||e.code||'غير معروف'));}
 </script>
 <script>
 const defs={land_plots:{title:'سجل القطع الأرضية',fields:[['plot_code','رمز القطعة','text'],['plot_name','اسم أو رقم القطعة','text'],['farmer','اسم الفلاح المسؤول','text'],['commune','البلدية','text'],['area','المساحة (هكتار)','number'],['soil_type','نوع التربة','select:رملية,طينية,طميية,مختلطة,غير محددة'],['irrigation_source','مصدر السقي','select:بئر,شبكة,مياه الأمطار,مصدر آخر,غير محدد'],['ownership','طبيعة الاستغلال','select:ملكية,كراء,استغلال آخر'],['location','الموقع أو الإحداثيات (اختياري)','text'],['notes','ملاحظات عن القطعة','text']]},farmers:{title:'الفلاحون',fields:[['name','اسم الفلاح','text'],['phone','الهاتف','tel'],['commune','البلدية','text'],['region','المنطقة','text'],['code','كود الفلاح','text'],['area','المساحة (هكتار)','number'],['notes','ملاحظات','text']]},farmer_files:{title:'ملف الفلاح',fields:[['farmer','اسم الفلاح','text'],['farmer_code','كود الفلاح','text'],['commune','البلدية','text'],['map_license','رخصة اقتناء سماد MAP','select:نعم,لا'],['urea_license','رخصة اقتناء سماد اليوريا','select:نعم,لا'],['program_license','رخصة اقتناء البرنامج','select:نعم,لا'],['investment_card','بطاقة بيانات المستثمرة','select:نعم,لا'],['farmer_card','البطاقة الفلاحية','select:نعم,لا'],['nif','NIF','select:نعم,لا'],['check','الشاك','select:نعم,لا'],['invoice_stamp','كاشي الفاتورة','select:نعم,لا'],['notes','ملاحظات حول الملف','text']]},products:{title:'المنتجات والمخزون',fields:[['code','كود المنتج','text'],['name','اسم المنتج','text'],['source','المصدر','text'],['opening','المخزون الأولي','number'],['unit','الوحدة','text'],['alert','حد التنبيه','number']]},orders:{title:'الطلبات',fields:[['number','رقم الطلب','text'],['date','التاريخ','date'],['farmer','اسم الفلاح','text'],['season','الموسم','text'],['status','الحالة','select:في الانتظار,جزئي,مكتمل'],['notes','ملاحظات','text']]},order_lines:{title:'تفاصيل الطلبات',fields:[['order_number','رقم الطلب','text'],['farmer','الفلاح','text'],['product_code','كود المنتج','text'],['product','المنتج','text'],['quantity','الكمية المطلوبة','number'],['unit','الوحدة','text'],['source','المصدر','text'],['notes','ملاحظات','text']]},distributions:{title:'التوزيعات',fields:[['date','تاريخ التوزيع','date'],['order_number','رقم الطلب','text'],['farmer','الفلاح','text'],['product_code','كود المنتج','text'],['product','المنتج','text'],['quantity','الكمية الموزعة','number'],['unit','الوحدة','text'],['source','المصدر','text'],['notes','ملاحظات','text']]},entries:{title:'الدخول إلى المخزن',fields:[['date','التاريخ','date'],['product_code','كود المنتج','text'],['product','المنتج','text'],['quantity','الكمية الداخلة','number'],['unit','الوحدة','text'],['source','المصدر','text'],['reference','المرجع','text'],['notes','ملاحظات','text']]},exits:{title:'التحويلات بين المخازن',fields:[['date','التاريخ','date'],['product_code','كود المنتج','text'],['product','المنتج','text'],['quantity','الكمية الخارجة','number'],['unit','الوحدة','text'],['destination','المخزن المستقبِل','text'],['reference','المرجع','text'],['notes','ملاحظات','text']]},field_visits:{title:'المتابعة الفلاحية',fields:[['date','تاريخ المتابعة','date'],['plot_code','رمز القطعة الأرضية (اختياري)','text'],['farmer','اسم الفلاح','text'],['commune','البلدية','text'],['crop','المحصول','text'],['season','الموسم الفلاحي (اختياري)','select:قمح,ذرة'],['agri_year','السنة الفلاحية','text'],['sowing_date','تاريخ الزرع','date'],['seed_quality','نوعية البذور','text'],['soil_type','نوع التربة','select:رملية,طينية,طميية,مختلطة,غير محددة'],['previous_crop','المحصول السابق','text'],['area','المساحة المتابعة (هكتار)','number'],['stage','مرحلة نمو المحصول','select:تحضير الأرض,الزرع,الإنبات,النمو,التفريع,الإزهار,الإثمار,النضج,الحصاد'],['irrigation','حالة السقي','select:جيد,متوسط,ضعيف,لا يحتاج حالياً'],['irrigation_source','مصدر السقي','select:بئر,شبكة,مياه الأمطار,مصدر آخر'],['plant_status','حالة النبات (اختياري)','select:جيد,متوسط,سيء'],['weather','حالة الطقس (اختياري)','select:بارد,برودة شديدة,حار,معتدل,رياح رملية,حرارة شديدة,شتاء'],['fertilization','نوعية/كمية السماد','text'],['treatment','نوعية المعالجة/الدواء','text'],['pests','الآفات أو الأمراض','text'],['recommendations','التوصيات والإجراءات المقترحة','text'],['quality','نوعية المحصول','text'],['dose_per_ha','الجرعة في الهكتار','number'],['dose_unit','وحدة الجرعة','select:لتر/هكتار,كغ/هكتار,غ/هكتار,مل/هكتار'],['production','الإنتاج الإجمالي المحصود (قنطار)','number'],['yield','الإنتاجية المحسوبة (قنطار/هكتار)','number'],['yield_unit','وحدة الإنتاجية','select:قنطار/هكتار,طن/هكتار,كغ/هكتار'],['photo','صورة الأرض/المحصول','file'],['problems','المشاكل والملاحظات','text'],['next_date','موعد الزيارة القادمة','date']]}};
-const keys=[...Object.keys(defs),'fertilizer_programs','pv_records'],names=[['dashboard','لوحة التحكم'],['farmers','الفلاحون'],['land_plots','سجل القطع'],['farmer_files','ملفات الفلاحين'],['products','المنتجات والمخزون'],['orders','الطلبيات'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['engineer_space','فضاء المهندس'],['tracking','متابعة الطلبات'],['farmer_search','🔎 البحث عن فلاح'],['backup','حفظ واسترجاع البيانات'],['settings','الإعدادات'],['team_users','المستخدمون والصلاحيات'],['tasks','المهام والأرشيف']];let active='dashboard';const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const farmCache={};let cloudReady=false,activeUser=null,unsubscribeCloud=[];function cacheLocal(k,a){try{localStorage.setItem('farm_'+k,JSON.stringify(a))}catch(e){console.warn('تعذر حفظ نسخة محلية',k,e)}}function get(k){return Array.isArray(farmCache[k])?farmCache[k]:[]}function put(k,a){const previous=get(k),next=Array.isArray(a)?a:[];farmCache[k]=next;cacheLocal(k,next);if(activeUser&&window.firebaseDb){const col=window.firebaseDb.collection('users').doc(companyUid||activeUser.uid).collection('collections').doc(k).collection('records');const nextIds=new Set(next.map(x=>String(x.id)));const oldIds=new Set(previous.map(x=>String(x.id)));Promise.all([...next.map(x=>col.doc(String(x.id)).set(x)),...previous.filter(x=>!nextIds.has(String(x.id))).map(x=>col.doc(String(x.id)).delete())]).catch(e=>{console.error(e);setSyncState('تعذرت المزامنة — ستتم إعادة المحاولة عند الاتصال',false)});}}function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}function canSee(k){if(k==='tasks')return !!activeUser&&currentRole!=='blocked';return window.FARM_RBAC?window.FARM_RBAC.can(k,currentRole,currentPermissions):(currentRole==='admin'||currentPermissions.includes('all')||currentPermissions.includes(k))}function nav(){const icons={dashboard:'📊',land_plots:'🗺️',farmers:'👨‍🌾',farmer_files:'📁',products:'📦',orders:'🧾',order_lines:'📋',distributions:'🚚',entries:'📥',exits:'🔁',field_visits:'🌱',tracking:'📈',farmer_search:'🔎',backup:'💾',engineer_space:'🧑‍🌾',settings:'⚙️',team_users:'👥',tasks:'📌'};$('nav').innerHTML=names.filter(([k])=>canSee(k)&&(k!=='team_users'||currentRole==='admin')).map(([k,t])=>`<button class="nav ${active===k?'active':''}" data-k="${k}">${icons[k]||'📌'} ${t}</button>`).join('');$('nav').querySelectorAll('button').forEach(b=>b.onclick=()=>{active=b.dataset.k;render()})}function render(){if(!canSee(active)||(active==='team_users'&&currentRole!=='admin'))active='dashboard';nav();if(active==='team_users')return teamUsersView();if(active==='tasks')return tasksView();if(active==='dashboard')return dashboard();if(active==='tracking')return tracking();if(active==='farmer_search')return farmerSearch();if(active==='backup')return backup();if(active==='engineer_space')return engineerSpace();if(active==='fertilizer_program')return fertilizerProgram();if(active==='fertilizer_archive')return fertilizerArchive();if(active==='pv_archive')return pvArchive();if(active==='settings')return settingsView();if(active==='field_visits')return editor(active);editor(active)}
+const keys=[...Object.keys(defs),'fertilizer_programs','pv_records'],names=[['dashboard','لوحة التحكم'],['farmers','الفلاحون'],['land_plots','سجل القطع'],['farmer_files','ملفات الفلاحين'],['products','المنتجات والمخزون'],['orders','الطلبيات'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['engineer_space','فضاء المهندس'],['tracking','متابعة الطلبات'],['farmer_search','🔎 البحث عن فلاح'],['backup','حفظ واسترجاع البيانات'],['settings','الإعدادات'],['team_users','المستخدمون والصلاحيات']];let active='dashboard';const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const farmCache={};let cloudReady=false,activeUser=null,unsubscribeCloud=[];function cacheLocal(k,a){try{localStorage.setItem('farm_'+k,JSON.stringify(a))}catch(e){console.warn('تعذر حفظ نسخة محلية',k,e)}}function get(k){return Array.isArray(farmCache[k])?farmCache[k]:[]}function put(k,a){const previous=get(k),next=Array.isArray(a)?a:[];farmCache[k]=next;cacheLocal(k,next);if(activeUser&&window.firebaseDb){const col=window.firebaseDb.collection('users').doc(companyUid||activeUser.uid).collection('collections').doc(k).collection('records');const nextIds=new Set(next.map(x=>String(x.id)));const oldIds=new Set(previous.map(x=>String(x.id)));Promise.all([...next.map(x=>col.doc(String(x.id)).set(x)),...previous.filter(x=>!nextIds.has(String(x.id))).map(x=>col.doc(String(x.id)).delete())]).catch(e=>{console.error(e);setSyncState('تعذرت المزامنة — ستتم إعادة المحاولة عند الاتصال',false)});}}function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}function canSee(k){return currentRole==='admin'||currentPermissions.includes('all')||currentPermissions.includes(k)}function nav(){const icons={dashboard:'📊',land_plots:'🗺️',farmers:'👨‍🌾',farmer_files:'📁',products:'📦',orders:'🧾',order_lines:'📋',distributions:'🚚',entries:'📥',exits:'🔁',field_visits:'🌱',tracking:'📈',farmer_search:'🔎',backup:'💾',engineer_space:'🧑‍🌾',settings:'⚙️',team_users:'👥'};$('nav').innerHTML=names.filter(([k])=>canSee(k)&&(k!=='team_users'||currentRole==='admin')).map(([k,t])=>`<button class="nav ${active===k?'active':''}" data-k="${k}">${icons[k]||'📌'} ${t}</button>`).join('');$('nav').querySelectorAll('button').forEach(b=>b.onclick=()=>{active=b.dataset.k;render()})}function render(){if(!canSee(active)||(active==='team_users'&&currentRole!=='admin'))active='dashboard';nav();if(active==='team_users')return teamUsersView();if(active==='dashboard')return dashboard();if(active==='tracking')return tracking();if(active==='farmer_search')return farmerSearch();if(active==='backup')return backup();if(active==='engineer_space')return engineerSpace();if(active==='fertilizer_program')return fertilizerProgram();if(active==='fertilizer_archive')return fertilizerArchive();if(active==='pv_archive')return pvArchive();if(active==='settings')return settingsView();if(active==='field_visits')return editor(active);editor(active)}
 function teamUsersView(){
  const modules=[['dashboard','لوحة التحكم'],['farmers','الفلاحون'],['land_plots','سجل القطع'],['farmer_files','ملفات الفلاحين'],['products','المنتجات والمخزون'],['orders','الطلبيات'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['engineer_space','فضاء المهندس'],['tracking','متابعة الطلبات'],['farmer_search','البحث عن فلاح'],['backup','النسخ الاحتياطي'],['settings','الإعدادات']];
- $('view').innerHTML=`<div class="panel"><h2>👥 إدارة المستخدمين والصلاحيات</h2><p class="hint">المدير ينشئ حسابات العمال ويحدد الأقسام التي يمكن لكل عامل الوصول إليها. حساب العامل يُنشأ في Firebase Authentication.</p><form id="teamForm"><div class="form"><div class="field"><label>اسم العامل</label><input id="teamName" required placeholder="اسم العامل"></div><div class="field"><label>البريد الإلكتروني</label><input id="teamEmail" type="email" required placeholder="worker@example.com"></div><div class="field"><label>كلمة المرور المؤقتة (6 أحرف على الأقل)</label><input id="teamPassword" type="password" minlength="6" required></div><div class="field"><label>المنصب</label><select id="teamRole"><option value="field">المتابعة الميدانية</option><option value="files">ملفات الشركة</option><option value="warehouse">مسؤول المخزن</option><option value="worker">صلاحيات مخصصة</option></select></div></div><h3>الأقسام المسموح بها</h3><div class="form" id="permissionChoices">${modules.map(([k,t])=>`<label style="display:flex;gap:7px;align-items:center"><input type="checkbox" value="${k}" style="width:auto"> ${t}</label>`).join('')}</div><p class="hint">يمكن اختيار أكثر من قسم. لا تمنح صلاحية المدير إلا من حساب المالك الرئيسي.</p><button class="btn" type="submit">إنشاء حساب العامل</button><p id="teamMsg" class="hint"></p></form></div><div class="panel"><h2>حسابات العمال المسجلة</h2><div id="teamList" class="tablewrap">جارٍ تحميل الحسابات...</div></div>`;
+ $('view').innerHTML=`<div class="panel"><h2>👥 إدارة المستخدمين والصلاحيات</h2><p class="hint">المدير ينشئ حسابات العمال ويحدد الأقسام التي يمكن لكل عامل الوصول إليها. حساب العامل يُنشأ في Firebase Authentication.</p><form id="teamForm"><div class="form"><div class="field"><label>اسم العامل</label><input id="teamName" required placeholder="اسم العامل"></div><div class="field"><label>البريد الإلكتروني</label><input id="teamEmail" type="email" required placeholder="worker@example.com"></div><div class="field"><label>كلمة المرور المؤقتة (6 أحرف على الأقل)</label><input id="teamPassword" type="password" minlength="6" required></div><div class="field"><label>المنصب</label><select id="teamRole"><option value="warehouse">مسؤول المخزن</option><option value="engineer">المهندس</option><option value="worker">عامل مخصص</option></select></div></div><h3>الأقسام المسموح بها</h3><div class="form" id="permissionChoices">${modules.map(([k,t])=>`<label style="display:flex;gap:7px;align-items:center"><input type="checkbox" value="${k}" style="width:auto"> ${t}</label>`).join('')}</div><p class="hint">يمكن اختيار أكثر من قسم. لا تمنح صلاحية المدير إلا من حساب المالك الرئيسي.</p><button class="btn" type="submit">إنشاء حساب العامل</button><p id="teamMsg" class="hint"></p></form></div><div class="panel"><h2>حسابات العمال المسجلة</h2><div id="teamList" class="tablewrap">جارٍ تحميل الحسابات...</div></div>`;
  const db=window.firebaseDb, owner=companyUid||activeUser.uid, dir=db.collection('team_directory');
- const roleSelect=$('teamRole'); roleSelect.onchange=()=>{const preset=window.FARM_RBAC?.ROLE_PRESETS[roleSelect.value]; if(preset){document.querySelectorAll('#permissionChoices input').forEach(c=>c.checked=preset.permissions.includes(c.value));}}; roleSelect.dispatchEvent(new Event('change'));
  const list=async()=>{try{const snap=await db.collection('users').doc(owner).collection('team_users').get();$('teamList').innerHTML=`<table><thead><tr><th>العامل</th><th>البريد</th><th>المنصب</th><th>الأقسام</th><th>إجراء</th></tr></thead><tbody>${snap.docs.map(d=>{const x=d.data();return `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.roleLabel)}</td><td>${(x.permissions||[]).length} أقسام</td><td><button class="btn red" data-remove="${d.id}" data-email="${encodeURIComponent(x.email||'')}">إلغاء الصلاحيات</button></td></tr>`}).join('')||'<tr><td colspan="5" class="empty">لم تتم إضافة عمال بعد</td></tr>'}</tbody></table>`;$('teamList').querySelectorAll('[data-remove]').forEach(b=>b.onclick=async()=>{if(!confirm('إلغاء ربط هذا العامل بالشركة؟ لن يُحذف حساب تسجيل الدخول نفسه.'))return;await db.collection('users').doc(owner).collection('team_users').doc(b.dataset.remove).delete();await dir.doc(encodeURIComponent(decodeURIComponent(b.dataset.email).toLowerCase())).delete();list()})}catch(e){$('teamList').textContent='تعذر تحميل المستخدمين: '+e.message}};
- $('teamForm').onsubmit=async e=>{e.preventDefault();const msg=$('teamMsg');const email=$('teamEmail').value.trim().toLowerCase(),name=$('teamName').value.trim(),password=$('teamPassword').value,role=$('teamRole').value,permissions=[...document.querySelectorAll('#permissionChoices input:checked')].map(x=>x.value);if(!permissions.length){msg.textContent='اختر قسماً واحداً على الأقل.';return}msg.textContent='جارٍ إنشاء الحساب...';let secondary=null;try{const appName='teamCreator_'+Date.now();secondary=firebase.initializeApp(firebaseConfig,appName);const cred=await secondary.auth().createUserWithEmailAndPassword(email,password);const uid=cred.user.uid;await db.collection('users').doc(owner).collection('team_users').doc(uid).set({uid,name,email,role,roleLabel:window.FARM_RBAC?.roleLabel(role)||'عامل مخصص',permissions,createdAt:new Date().toISOString()});await dir.doc(encodeURIComponent(email)).set({uid,ownerUid:owner,role,permissions});await secondary.auth().signOut();await secondary.delete();$('teamForm').reset();msg.textContent='تم إنشاء الحساب وربطه بالشركة. أعطِ العامل البريد وكلمة المرور المؤقتة.';list()}catch(err){if(secondary){try{await secondary.delete()}catch{}}msg.textContent=authError(err)+' — إذا ظهر خطأ صلاحيات Firestore، يلزم تحديث قواعد قاعدة البيانات قبل استعمال الحساب.'}};
+ $('teamForm').onsubmit=async e=>{e.preventDefault();const msg=$('teamMsg');const email=$('teamEmail').value.trim().toLowerCase(),name=$('teamName').value.trim(),password=$('teamPassword').value,role=$('teamRole').value,permissions=[...document.querySelectorAll('#permissionChoices input:checked')].map(x=>x.value);if(!permissions.length){msg.textContent='اختر قسماً واحداً على الأقل.';return}msg.textContent='جارٍ إنشاء الحساب...';let secondary=null;try{const appName='teamCreator_'+Date.now();secondary=firebase.initializeApp(firebaseConfig,appName);const cred=await secondary.auth().createUserWithEmailAndPassword(email,password);const uid=cred.user.uid;await db.collection('users').doc(owner).collection('team_users').doc(uid).set({uid,name,email,role,roleLabel:role==='warehouse'?'مسؤول المخزن':role==='engineer'?'المهندس':'عامل مخصص',permissions,createdAt:new Date().toISOString()});await dir.doc(encodeURIComponent(email)).set({uid,ownerUid:owner,role,permissions});await secondary.auth().signOut();await secondary.delete();$('teamForm').reset();msg.textContent='تم إنشاء الحساب وربطه بالشركة. أعطِ العامل البريد وكلمة المرور المؤقتة.';list()}catch(err){if(secondary){try{await secondary.delete()}catch{}}msg.textContent=authError(err)+' — إذا ظهر خطأ صلاحيات Firestore، يلزم تحديث قواعد قاعدة البيانات قبل استعمال الحساب.'}};
  list();
 }
-\nasync function tasksView(){
- const db=window.firebaseDb,owner=companyUid||activeUser.uid,taskCol=db.collection('users').doc(owner).collection('tasks');
- $('view').innerHTML=`<div class="panel"><h2>📌 المهام والأرشيف</h2><p class="hint">كل مستخدم يرى المهام الموجهة إليه فقط. مدير الشركة يستطيع إرسال المهام ومراقبة الجميع.</p><div id="tasksContent">جارٍ تحميل المهام...</div></div>`;
- try{
-  let staff=[]; if(currentRole==='admin'){const ss=await db.collection('users').doc(owner).collection('team_users').get();staff=ss.docs.map(d=>({uid:d.id,...d.data()}));}
-  const snap=await taskCol.get();let all=snap.docs.map(d=>({id:d.id,...d.data()}));let shown=currentRole==='admin'?all:all.filter(t=>t.assigneeUid===activeUser.uid);
-  const area=$('tasksContent'); if(!area)return;
-  if(currentRole==='admin')area.innerHTML=`<form id="taskForm" class="form"><div class="field"><label>المستخدم</label><select id="taskTo" required><option value="">اختر المستخدم</option>${staff.map(x=>`<option value="${esc(x.uid)}" data-email="${esc(x.email||'')}" data-name="${esc(x.name||x.email||x.uid)}">${esc(x.name||x.email||x.uid)}</option>`).join('')}</select></div><div class="field"><label>عنوان المهمة</label><input id="taskTitle" required></div><div class="field"><label>تاريخ الاستحقاق (اختياري)</label><input id="taskDue" type="date"></div><div class="field" style="grid-column:1/-1"><label>التفاصيل</label><textarea id="taskDesc"></textarea></div><button class="btn">إرسال المهمة</button></form><p id="taskMsg" class="hint"></p><hr>`;
-  area.innerHTML+=`<h3>${currentRole==='admin'?'جميع المهام':'مهامي'}</h3><div class="tablewrap"><table><thead><tr><th>المهمة</th><th>المستخدم</th><th>التاريخ</th><th>الحالة</th><th>ملاحظات / تحديث</th><th>إجراء</th></tr></thead><tbody>${shown.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')).map(t=>`<tr><td><b>${esc(t.title)}</b><br>${esc(t.description||'')}<br><small>موعد: ${esc(t.dueDate||'—')}</small></td><td>${esc(t.assigneeName||'—')}</td><td>${esc((t.createdAt||'').slice(0,10))}</td><td>${esc(t.status||'جديدة')}</td><td>${esc(t.note||'—')}</td><td>${currentRole==='admin'?'<span>مراقبة</span>':`<button class="btn light" data-update="${esc(t.id)}">تحديث</button>`}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">لا توجد مهام</td></tr>'}</tbody></table></div>`;
-  if(currentRole==='admin'){$('taskForm').onsubmit=async e=>{e.preventDefault();let opt=$('taskTo').selectedOptions[0];let item={assigneeUid:opt.value,assigneeName:opt.dataset.name,assigneeEmail:opt.dataset.email,title:$('taskTitle').value.trim(),description:$('taskDesc').value.trim(),dueDate:$('taskDue').value,status:'جديدة',note:'',createdAt:new Date().toISOString(),createdBy:activeUser.uid};if(!item.title)return;try{await taskCol.add(item);tasksView()}catch(err){$('taskMsg').textContent='تعذر إرسال المهمة: '+err.message}}}
-  else area.querySelectorAll('[data-update]').forEach(b=>b.onclick=async()=>{let t=shown.find(x=>x.id===b.dataset.update);if(!t)return;let status=prompt('حالة المهمة: جديدة / قيد التنفيذ / مكتملة',t.status||'قيد التنفيذ');if(status===null)return;let note=prompt('ملاحظات أو تقرير الإنجاز',t.note||'');try{await taskCol.doc(t.id).update({status,note,updatedAt:new Date().toISOString()});tasksView()}catch(err){alert('تعذر تحديث المهمة: '+err.message)}});
- }catch(e){$('tasksContent').textContent='تعذر تحميل المهام. تحقق من اتصال Firebase وقواعد Firestore: '+e.message}
-}
-
 function farmerKey(v){return String(v||'').trim().toLocaleLowerCase('ar');}
 function farmerPlotStats(){
  const farmers=get('farmers'),plots=get('land_plots');
@@ -232,40 +201,95 @@ function fertilizerProgram(editId=null){
  $('exportCurrent').onclick=()=>{const table=$('fertTable');table.querySelectorAll('[data-r]').forEach(el=>{const i=+el.dataset.r;rows[i][el.dataset.k]=el.value});table.querySelectorAll('[data-q]').forEach(el=>{const i=+el.dataset.r,j=+el.dataset.q;rows[i].quantities[j]=el.value});exportFertilizer({farmer:$('fertFarmer').value,crop:$('fertCrop').value,season:$('fertSeason').value,date:$('fertDate').value,plotLabels:currentPlots.map((p,i)=>p.plot_name||p.plot_code||`P${i+1}`),rows});};
 }
 function exportFertilizer(x){const headers=['السماد / المنتج','الوحدة',...(x.plotLabels||[]).map((p,i)=>`P${i+1} - ${p}`)];const trs=(x.rows||[]).map(r=>`<tr><td>${esc(r.fertilizer||'')}</td><td>${esc(r.unit||'')}</td>${(x.plotLabels||[]).map((p,i)=>`<td>${esc((r.quantities||[])[i]??'')}</td>`).join('')}</tr>`).join('');const html=`<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>body{font-family:Arial;direction:rtl}h2{text-align:center}table{border-collapse:collapse;width:100%}th,td{border:1px solid #333;padding:8px;text-align:center}th{background:#dcebe1}.meta{margin:12px 0}@media(max-width:700px){.side{grid-template-columns:repeat(2,minmax(0,1fr))}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.form{grid-template-columns:1fr!important}.tablewrap{overflow-x:auto}header{padding:14px 4%}}@media(max-width:420px){.cards{grid-template-columns:1fr}.nav{font-size:13px}}
-</style></head><body><h2>برنامج التسميد</h2><div class="meta">الفلاح: ${esc(x.farmer||'')}　 المحصول: ${esc(x.crop||'')}　 الموسم: ${esc(x.season||'')}　 التاريخ: ${esc(x.date||'')}</div><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${trs}</tbody></table>
-</body></html>`;const blob=new Blob(['\ufeff',html],{type:'application/vnd.ms-excel;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`برنامج-تسميد-${(x.farmer||'فلاح').replace(/[\\/:*?"<>|]/g,'-')}.xls`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+</style></head><body><h2>برنامج التسميد</h2><div class="meta">الفلاح: ${esc(x.farmer||'')}　 المحصول: ${esc(x.crop||'')}　 الموسم: ${esc(x.season||'')}　 التاريخ: ${esc(x.date||'')}</div><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${trs}</tbody></table></body></html>`;const blob=new Blob(['\ufeff',html],{type:'application/vnd.ms-excel;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`برنامج-تسميد-${(x.farmer||'فلاح').replace(/[\\/:*?"<>|]/g,'-')}.xls`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 function fertilizerArchive(){$('view').innerHTML=`<div class="panel"><div class="toolbar"><button class="btn light" id="backEngineer">رجوع لفضاء المهندس</button><button class="btn" id="newFert">+ برنامج جديد</button></div><h2>🗂️ أرشيف برامج التسميد</h2><div class="toolbar"><input id="fertSearch" placeholder="ابحث باسم الفلاح أو الموسم"></div><div id="fertArchiveTable" class="tablewrap"></div></div>`;const draw=()=>{const q=$('fertSearch').value.toLowerCase();const arr=get('fertilizer_programs').filter(x=>[x.farmer,x.season,x.crop].join(' ').toLowerCase().includes(q));$('fertArchiveTable').innerHTML=`<table><thead><tr><th>الفلاح</th><th>المحصول</th><th>الموسم</th><th>التاريخ</th><th>عدد الأسمدة</th><th>إجراء</th></tr></thead><tbody>${arr.map(x=>`<tr><td>${esc(x.farmer)}</td><td>${esc(x.crop)}</td><td>${esc(x.season)}</td><td>${esc(x.date)}</td><td>${(x.rows||[]).length}</td><td><button class="btn light" data-open="${x.id}">فتح / تعديل</button> <button class="btn report" data-xls="${x.id}">Excel</button> <button class="btn red" data-del="${x.id}">حذف</button></td></tr>`).join('')||'<tr><td colspan="6" class="empty">لا توجد برامج محفوظة بعد</td></tr>'}</tbody></table>`;$('fertArchiveTable').querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>fertilizerProgram(b.dataset.open));$('fertArchiveTable').querySelectorAll('[data-xls]').forEach(b=>b.onclick=()=>{const x=get('fertilizer_programs').find(z=>z.id===b.dataset.xls);if(x)exportFertilizer(x)});$('fertArchiveTable').querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{if(confirm('حذف البرنامج نهائياً؟')){put('fertilizer_programs',get('fertilizer_programs').filter(x=>x.id!==b.dataset.del));draw()}})};$('fertSearch').oninput=draw;$('backEngineer').onclick=()=>{active='engineer_space';render()};$('newFert').onclick=()=>{active='fertilizer_program';render()};draw()}
 function pvArchive(){$('view').innerHTML=`<div class="panel"><div class="toolbar"><button class="btn light" id="backEngineer">رجوع لفضاء المهندس</button></div><h2>📄 أرشيف محاضر PV</h2><p class="hint">قسم محاضر PV محفوظ في فضاء المهندس. سنربط نموذج Word الرسمي الذي اعتمدناه هنا عند دمج قالبك النهائي.</p><div class="empty">لا توجد محاضر PV محفوظة في هذه النسخة بعد.</div></div>`;$('backEngineer').onclick=()=>{active='engineer_space';render()}}
+function settingsView(){$('view').innerHTML=`<div class="panel"><h2>⚙️ الإعدادات</h2><div class="field" style="max-width:360px"><label>لغة التطبيق</label><select id="appLanguage"><option value="ar">العربية</option><option value="fr">Français</option><option value="en">English</option></select></div><p class="hint">اختيار اللغة يُحفظ على هذا الجهاز. ترجمة جميع شاشات التطبيق ستُستكمل في مرحلة لاحقة.</p></div>`;const el=$('appLanguage');el.value=localStorage.getItem('farm_language')||'ar';el.onchange=()=>{localStorage.setItem('farm_language',el.value);alert('تم حفظ اختيار اللغة. الترجمة الكاملة للواجهات ستُضاف لاحقاً.')};}
+// تهيئة التطبيق وربط أزرار الدخول فعلياً بـ Firebase Authentication.
+function startApp(){
+  const auth=window.firebaseAuth;
+  const byId=id=>document.getElementById(id);
+  const loginBtn=byId('loginBtn');
+  const registerBtn=byId('registerBtn');
+  const logoutBtn=byId('logoutBtn');
+  const emailInput=byId('authEmail');
+  const passwordInput=byId('authPassword');
+  const authScreen=byId('authScreen');
+  const appMain=byId('appMain');
 
-function exportFarmBackup(){
- const keys=['farmers','plots','farmer_files','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records','engineer_space','tracking','team_users','permissions'];
- const data={app:'التسيير الفلاحي',version:1,exportedAt:new Date().toISOString(),data:{}};
- keys.forEach(k=>{try{data.data[k]=get(k)}catch(e){data.data[k]=[]}});
- const blob=new Blob(['\ufeff',JSON.stringify(data,null,2)],{type:'application/json'});
- const url=URL.createObjectURL(blob),a=document.createElement('a');
- a.href=url;a.download='نسخة-التسيير-الفلاحي-'+new Date().toISOString().slice(0,10)+'.json';
- a.click();setTimeout(()=>URL.revokeObjectURL(url),1200);
- $('backupHint').textContent='تم تجهيز ملف النسخة الاحتياطية. احتفظ به في مكان آمن.';
-}
-function importFarmBackup(e){
- const file=e.target.files&&e.target.files[0];if(!file)return;
- const reader=new FileReader();
- reader.onload=()=>{
-  try{
-   const data=JSON.parse(reader.result);
-   if(!data||!data.data||typeof data.data!=='object')throw new Error('bad backup');
-   if(!confirm('تنبيه: الاستعادة ستستبدل البيانات الموجودة حالياً في الأقسام التي تتضمنها النسخة. هل تريد المتابعة؟'))return;
-   Object.entries(data.data).forEach(([k,v])=>{if(Array.isArray(v))put(k,v)});
-   $('backupHint').textContent='تمت استعادة البيانات. أعد تحميل التطبيق لتحديث العرض.';
-   alert('تمت استعادة النسخة. يرجى إعادة تحميل التطبيق.');
-  }catch(err){alert('تعذر قراءة النسخة الاحتياطية. تأكد من اختيار ملف JSON صحيح.');}
- };
- reader.readAsText(file);e.target.value='';
-}
-function settingsView(){$('view').innerHTML=`<div class="panel"><h2>⚙️ الإعدادات</h2><div class="field" style="max-width:360px"><label>لغة التطبيق</label><select id="appLanguage"><option value="ar">العربية</option><option value="fr">Français</option><option value="en">English</option></select></div><p class="hint">اختيار اللغة يُحفظ على هذا الجهاز. ترجمة جميع شاشات التطبيق ستُستكمل في مرحلة لاحقة.</p><hr><h3>💾 النسخ الاحتياطي</h3><p class="hint">احفظ نسخة من بيانات التطبيق في ملف JSON، ويمكنك استيرادها لاحقاً. النسخ الاحتياطي لا يشمل كلمة المرور أو بيانات تسجيل الدخول.</p><div class="toolbar"><button class="btn" id="backupExport">⬇️ تصدير نسخة احتياطية</button><button class="btn light" id="backupImport">⬆️ استعادة نسخة</button><input id="backupFile" type="file" accept=".json,application/json" hidden></div><p class="hint" id="backupHint"></p></div>`;const el=$('appLanguage');el.value=localStorage.getItem('farm_language')||'ar';el.onchange=()=>{localStorage.setItem('farm_language',el.value);alert('تم حفظ اختيار اللغة. الترجمة الكاملة للواجهات ستُضاف لاحقاً.')};$('backupExport').onclick=exportFarmBackup;$('backupImport').onclick=()=>$('backupFile').click();$('backupFile').onchange=importFarmBackup;}
+  if(!auth){
+    showAuthMessage('تعذر تهيئة Firebase. تحقق من اتصال الإنترنت وإعدادات المشروع.');
+    setSyncState('Firebase غير مهيأ',false);
+    return;
+  }
 
-// مسؤول المخزن: واجهة الطلبيات للقراءة فقط (تقييد بصري لا يغني عن Firestore Rules).
-const rbacObserver=new MutationObserver(()=>{if(currentRole==='warehouse'&&['orders','order_lines'].includes(active)){document.querySelectorAll('#view button[type=submit],#view .btn:not(.light):not(.report)').forEach(b=>{if(!b.dataset.rbacReadonly){b.disabled=true;b.dataset.rbacReadonly='1';b.title='صلاحية قراءة فقط';}});}}); rbacObserver.observe(document.getElementById('view'),{childList:true,subtree:true});
+  loginBtn.addEventListener('click',async e=>{
+    e.preventDefault();
+    const email=emailInput.value.trim();
+    const password=passwordInput.value;
+    if(!email||!password){showAuthMessage('أدخل البريد الإلكتروني وكلمة المرور.');return;}
+    loginBtn.disabled=true;
+    showAuthMessage('جارٍ تسجيل الدخول...');
+    try{
+      await auth.signInWithEmailAndPassword(email,password);
+      showAuthMessage('تم التحقق من بيانات الدخول، جارٍ تجهيز الحساب...');
+    }catch(error){
+      console.error('Firebase login error:',error);
+      showAuthMessage(authError(error));
+    }finally{loginBtn.disabled=false;}
+  });
+
+  registerBtn.addEventListener('click',async e=>{
+    e.preventDefault();
+    const email=emailInput.value.trim();
+    const password=passwordInput.value;
+    if(!email||password.length<6){showAuthMessage('أدخل بريداً صحيحاً وكلمة مرور من 6 أحرف على الأقل.');return;}
+    registerBtn.disabled=true;
+    showAuthMessage('جارٍ إنشاء حساب Firebase...');
+    try{
+      await auth.createUserWithEmailAndPassword(email,password);
+      showAuthMessage('تم إنشاء حساب الدخول. يلزم تسجيله كمدير في users/{UID} قبل استعمال بيانات الشركة.');
+    }catch(error){
+      console.error('Firebase registration error:',error);
+      showAuthMessage(authError(error));
+    }finally{registerBtn.disabled=false;}
+  });
+
+  logoutBtn.addEventListener('click',async()=>{
+    try{await auth.signOut();}
+    catch(error){console.error('Firebase logout error:',error);setSyncState('تعذر تسجيل الخروج',false);}
+  });
+
+  auth.onAuthStateChanged(async user=>{
+    if(user){
+      authScreen.style.display='none';
+      appMain.style.display='block';
+      byId('userEmail').textContent=user.email||'';
+      try{await startCloudListeners(user);}
+      catch(error){
+        console.error('App startup after login:',error);
+        authScreen.style.display='flex';
+        appMain.style.display='none';
+        showAuthMessage('تم تسجيل الدخول لكن تعذر تحميل التطبيق: '+(error.message||'خطأ غير معروف'));
+      }
+    }else{
+      stopCloudListeners();
+      activeUser=null;
+      companyUid=null;
+      currentRole='blocked';
+      currentPermissions=[];
+      cloudReady=false;
+      authScreen.style.display='flex';
+      appMain.style.display='none';
+      byId('userEmail').textContent='';
+      setSyncState('غير متصل',false);
+      showAuthMessage('');
+    }
+  },error=>{
+    console.error('Firebase auth state error:',error);
+    showAuthMessage('تعذر التحقق من حالة تسجيل الدخول: '+authError(error));
+  });
+}
+
 startApp();
-</script>
-</body></html>
+</script></body></html>
