@@ -1,13 +1,70 @@
-- name: Diagnose and Build APK
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Prepare web assets and sync Android
         run: |
-          cd android
+          mkdir -p www
+          cp -f index.html auth-rbac.js manifest.json sw.js icon.svg www/ 2>/dev/null || true
+          cp -r icons www/ 2>/dev/null || true
+
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
+
+      - name: Copy google-services.json
+        run: |
+          if [ -f google-services.json ]; then
+            mkdir -p android/app
+            cp -f google-services.json android/app/google-services.json
+          fi
+
+      - name: Diagnose and Build APK
+        working-directory: android
+        run: |
           chmod +x gradlew
 
           echo "===== Gradle Projects ====="
-          ./gradlew projects --stacktrace
+          ./gradlew projects --stacktrace || true
 
           echo "===== App Tasks ====="
-          ./gradlew :app:tasks --all
+          ./gradlew :app:tasks --all || true
 
           echo "===== Build Debug APK ====="
           ./gradlew :app:assembleDebug --stacktrace --info
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ferm-Manager-APK
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          
