@@ -23,13 +23,22 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "21"
+          java-version: "17"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install dependencies
-        run: npm ci || npm install
+      - name: Install Capacitor and Dependencies
+        run: |
+          if [ -f "package.json" ]; then
+            npm ci || npm install
+          else
+            npm init -y
+          fi
+
+          if [ ! -d "node_modules/@capacitor/android" ]; then
+            npm install @capacitor/core @capacitor/cli @capacitor/android
+          fi
 
       - name: Prepare web assets and sync Android
         run: |
@@ -37,15 +46,32 @@ jobs:
           cp -f index.html auth-rbac.js manifest.json sw.js icon.svg www/ 2>/dev/null || true
           cp -r icons www/ 2>/dev/null || true
 
+          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
+            cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.fermmanager.dz",
+            "appName": "Ferm Manager DZ",
+            "webDir": "www",
+            "bundledWebRuntime": false
+          }
+          EOF
+          fi
+
           if [ ! -d "android" ]; then
             npx cap add android
           fi
 
           npx cap sync android
 
+          # التأكد من أن مجلد capacitor-android موجود وصالح قبل تشغيل Gradle
+          if [ ! -f "node_modules/@capacitor/android/android/build.gradle" ]; then
+            echo "ERROR: node_modules/@capacitor/android/android/build.gradle not found!"
+            exit 1
+          fi
+
       - name: Copy google-services.json
         run: |
-          if [ -f google-services.json ]; then
+          if [ -f "google-services.json" ]; then
             mkdir -p android/app
             cp -f google-services.json android/app/google-services.json
           fi
@@ -54,23 +80,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-
-          for attempt in 1 2 3; do
-            echo "Build attempt $attempt of 3"
-
-            if ./gradlew :app:assembleDebug --stacktrace; then
-              echo "APK build successful"
-              exit 0
-            fi
-
-            if [ "$attempt" -lt 3 ]; then
-              echo "Retrying after temporary failure..."
-              sleep $((attempt * 30))
-            fi
-          done
-
-          echo "APK build failed after 3 attempts"
-          exit 1
+          ./gradlew clean :app:assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
