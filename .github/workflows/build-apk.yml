@@ -1,23 +1,88 @@
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-    }
-    dependencies {
-        classpath 'com.android.tools.build:gradle:8.7.2'
-        classpath 'com.google.gms:google-services:4.4.2'
-    }
-}
+name: Build Android APK
 
-apply from: "variables.gradle"
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
-allprojects {
-    repositories {
-        google()
-        mavenCentral()
-    }
-}
+jobs:
+  build:
+    runs-on: ubuntu-latest
 
-task clean(type: Delete) {
-    delete rootProject.buildDir
-}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Capacitor and Dependencies
+        run: |
+          if [ -f "package.json" ]; then
+            npm ci || npm install
+          else
+            npm init -y
+          fi
+
+          if [ ! -d "node_modules/@capacitor/android" ]; then
+            npm install @capacitor/core @capacitor/cli @capacitor/android
+          fi
+
+      - name: Prepare web assets and sync Android
+        run: |
+          mkdir -p www
+          cp -f index.html auth-rbac.js manifest.json sw.js icon.svg www/ 2>/dev/null || true
+          cp -r icons www/ 2>/dev/null || true
+
+          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
+            cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.fermmanager.dz",
+            "appName": "Ferm Manager DZ",
+            "webDir": "www",
+            "bundledWebRuntime": false
+          }
+          EOF
+          fi
+
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
+
+          if [ ! -f "node_modules/@capacitor/android/android/build.gradle" ]; then
+            echo "ERROR: node_modules/@capacitor/android/android/build.gradle not found!"
+            exit 1
+          fi
+
+      - name: Copy google-services.json
+        run: |
+          if [ -f "google-services.json" ]; then
+            mkdir -p android/app
+            cp -f google-services.json android/app/google-services.json
+          fi
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew clean :app:assembleDebug --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Ferm-Manager-APK
+          path: android/app/build
