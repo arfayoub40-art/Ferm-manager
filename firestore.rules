@@ -1,107 +1,149 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
-
     function signedIn() {
       return request.auth != null;
     }
 
-    function isAdmin(ownerId) {
+    function profilePath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function directoryPath(uid) {
+      return /databases/$(database)/documents/team_directory/$(uid);
+    }
+
+    function teamUserPath(ownerUid, uid) {
+      return /databases/$(database)/documents/users/$(ownerUid)/team_users/$(uid);
+    }
+
+    function isOwnerAdmin(ownerUid) {
       return signedIn()
-        && request.auth.uid == ownerId
-        && exists(
-          /databases/$(database)/documents/users/$(ownerId)
-        )
-        && get(
-          /databases/$(database)/documents/users/$(ownerId)
-        ).data.role == "admin";
+        && request.auth.uid == ownerUid
+        && exists(profilePath(ownerUid))
+        && get(profilePath(ownerUid)).data.role == 'admin';
     }
 
-    function isMember(ownerId) {
-      return isAdmin(ownerId)
-        || (
-          signedIn()
-          && exists(
-            /databases/$(database)/documents/users/$(ownerId)/team_users/$(request.auth.uid)
-          )
-          && get(
-            /databases/$(database)/documents/users/$(ownerId)/team_users/$(request.auth.uid)
-          ).data.uid == request.auth.uid
-        );
+    function hasMembership(ownerUid) {
+      return signedIn()
+        && exists(directoryPath(request.auth.uid))
+        && get(directoryPath(request.auth.uid)).data.uid == request.auth.uid
+        && get(directoryPath(request.auth.uid)).data.ownerUid == ownerUid
+        && get(directoryPath(request.auth.uid)).data.role is string;
     }
 
-    function validCollection(collectionId) {
-      return collectionId in [
-        'land_plots',
-        'farmers',
-        'farmer_files',
-        'products',
-        'orders',
-        'order_lines',
-        'distributions',
-        'entries',
-        'exits',
-        'field_visits',
-        'fertilizer_programs',
-        'pv_records'
-      ];
+    function isCompanyMember(ownerUid) {
+      return isOwnerAdmin(ownerUid) || hasMembership(ownerUid);
     }
 
-    // حسابات المستخدمين
-    match /users/{userId} {
+    function memberRole(ownerUid) {
+      return isOwnerAdmin(ownerUid)
+        ? 'admin'
+        : get(directoryPath(request.auth.uid)).data.role;
+    }
+
+    function memberPermissions(ownerUid) {
+      return isOwnerAdmin(ownerUid)
+        ? ['all']
+        : get(directoryPath(request.auth.uid)).data.permissions;
+    }
+
+    function canUseCollection(ownerUid, collectionId) {
+      let role = memberRole(ownerUid);
+      let perms = memberPermissions(ownerUid);
+      return isCompanyMember(ownerUid) && (
+        role == 'admin'
+        || (perms is list && (
+          perms.hasAny(['all', collectionId])
+          || (collectionId == 'fertilizer_programs' && perms.hasAny(['fertilizer_program', 'fertilizer_archive']))
+          || (collectionId == 'pv_records' && perms.hasAny(['pv_archive']))
+        ))
+      );
+    }
+
+    function validStaffMembership(uid) {
+      return signedIn()
+        && request.resource.data.uid == uid
+        && request.resource.data.role in ['field', 'files', 'warehouse', 'worker']
+        && request.resource.data.ownerUid is string
+        && exists(teamUserPath(request.resource.data.ownerUid, uid))
+        && get(teamUserPath(request.resource.data.ownerUid, uid)).data.uid == uid
+        && get(teamUserPath(request.resource.data.ownerUid, uid)).data.role == request.resource.data.role
+        && get(teamUserPath(request.resource.data.ownerUid, uid)).data.permissions == request.resource.data.permissions;
+    }
+
+    match /team_directory/{memberUid} {
+      // كل مستخدم يقرأ وثيقة عضويته فقط؛ لا يسمح بقراءة دليل الشركة كاملاً.
       allow get: if signedIn()
-        && request.auth.uid == userId;
-
-      allow list, create, update, delete: if false;
-
-      // حسابات العمال
-      match /team_users/{workerUid} {
-        allow read: if isAdmin(userId);
-
-        allow create, update: if isAdmin(userId)
-          && request.resource.data.uid == workerUid
-          && request.resource.data.role in [
-            'warehouse',
-            'engineer',
-            'worker'
-          ]
-          && request.resource.data.permissions is list;
-
-        allow delete: if isAdmin(userId);
-      }
-
-      // بيانات المواسم: القراءة للأعضاء، وإدارة المواسم للمدير فقط.
-      match /seasons/{seasonId} {
-        allow read: if isMember(userId);
-        allow create, update, delete: if isAdmin(userId);
-
-        // سجلات كل موسم. __legacy__ يقرأ المسار القديم نفسه دون نقل البيانات.
-        match /collections/{collectionId}/records/{recordId} {
-          allow read, write: if isMember(userId)
-            && validCollection(collectionId);
-        }
-      }
-
-      // بيانات الشركة القديمة: تبقى كما هي للموسم الأول.
-      match /collections/{collectionId}/records/{recordId} {
-        allow read, write: if isMember(userId)
-          && validCollection(collectionId);
-      }
-    }
-
-    // دليل ربط العمال بالشركات
-    match /team_directory/{emailId} {
-      allow get: if signedIn();
+        && resource.data.uid == request.auth.uid;
       allow list: if false;
 
-      allow create, update: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid
-        && isAdmin(request.auth.uid);
+      // المدير يربط الموظفين بعد إنشاء سجلهم داخل users/{owner}/team_users.
+      // يسمح أيضاً بترحيل عضوية الموظف القديمة إلى UID بعد مطابقة سجل المدير.
+      allow create, update: if (
+        isOwnerAdmin(request.resource.data.ownerUid)
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role in ['admin', 'field', 'files', 'warehouse', 'worker']
+      ) || (
+        memberUid == request.auth.uid
+        && validStaffMembership(memberUid)
+      );
 
       allow delete: if signedIn()
-        && resource.data.ownerUid == request.auth.uid
-        && isAdmin(request.auth.uid);
+        && resource.data.ownerUid is string
+        && isOwnerAdmin(resource.data.ownerUid);
+    }
+
+    match /users/{ownerUid} {
+      allow get: if signedIn() && (
+        request.auth.uid == ownerUid
+        || isCompanyMember(ownerUid)
+      );
+      allow list: if false;
+      // لا يستطيع العميل تغيير دور المالك أو حقول ملفه من خلال هذا المسار.
+      allow create, update, delete: if false;
+    }
+
+    match /users/{ownerUid}/team_users/{memberUid} {
+      allow get, list: if isOwnerAdmin(ownerUid);
+      allow create, update: if isOwnerAdmin(ownerUid)
+        && request.resource.data.uid == memberUid
+        && request.resource.data.role in ['field', 'files', 'warehouse', 'worker'];
+      allow delete: if isOwnerAdmin(ownerUid);
+    }
+
+    match /users/{ownerUid}/seasons/{seasonId} {
+      allow get, list: if isCompanyMember(ownerUid);
+      allow create, update, delete: if isOwnerAdmin(ownerUid);
+
+      match /collections/{collectionId}/records/{recordId} {
+        allow read, create, update, delete: if canUseCollection(ownerUid, collectionId);
+      }
+    }
+
+    // توافق مع بيانات النسخة القديمة الموجودة مباشرة تحت users/{owner}/collections.
+    match /users/{ownerUid}/collections/{collectionId}/records/{recordId} {
+      allow read, create, update, delete: if canUseCollection(ownerUid, collectionId);
+    }
+
+    match /users/{ownerUid}/tasks/{taskId} {
+      allow get, list: if isOwnerAdmin(ownerUid)
+        || (hasMembership(ownerUid) && resource.data.assigneeUid == request.auth.uid);
+
+      allow create: if isOwnerAdmin(ownerUid)
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.assigneeUid is string;
+
+      allow update: if isOwnerAdmin(ownerUid)
+        || (
+          hasMembership(ownerUid)
+          && resource.data.assigneeUid == request.auth.uid
+          && request.resource.data.assigneeUid == resource.data.assigneeUid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'note', 'updatedAt'])
+        );
+
+      allow delete: if isOwnerAdmin(ownerUid);
     }
   }
 }
