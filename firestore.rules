@@ -7,98 +7,116 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function userPath(ownerId) {
+      return /databases/$(database)/documents/users/$(ownerId);
+    }
+
+    function workerPath(ownerId) {
+      return /databases/$(database)/documents/users/$(ownerId)/team_users/$(request.auth.uid);
+    }
+
     function isAdmin(ownerId) {
       return signedIn()
         && request.auth.uid == ownerId
-        && exists(
-          /databases/$(database)/documents/users/$(ownerId)
-        )
-        && get(
-          /databases/$(database)/documents/users/$(ownerId)
-        ).data.role in ["admin", "مسؤول", "مدير", "مدير الشركة"];
+        && exists(userPath(ownerId))
+        && get(userPath(ownerId)).data.role in ["admin", "مسؤول", "مدير", "مدير الشركة"];
     }
 
     function isMember(ownerId) {
       return isAdmin(ownerId)
-        || (
-          signedIn()
-          && exists(
-            /databases/$(database)/documents/users/$(ownerId)/team_users/$(request.auth.uid)
-          )
-          && get(
-            /databases/$(database)/documents/users/$(ownerId)/team_users/$(request.auth.uid)
-          ).data.uid == request.auth.uid
-        );
+        || (signedIn()
+          && exists(workerPath(ownerId))
+          && get(workerPath(ownerId)).data.uid == request.auth.uid);
+    }
+
+    function hasSection(ownerId, section) {
+      return isAdmin(ownerId)
+        || (isMember(ownerId)
+          && get(workerPath(ownerId)).data.permissions is list
+          && get(workerPath(ownerId)).data.permissions.hasAny([section, 'all']));
+    }
+
+    function canAccessCollection(ownerId, collectionId) {
+      return isAdmin(ownerId)
+        || (collectionId == 'land_plots' && hasSection(ownerId, 'land_plots'))
+        || (collectionId == 'farmers' && hasSection(ownerId, 'farmers'))
+        || (collectionId == 'farmer_files' && hasSection(ownerId, 'farmer_files'))
+        || (collectionId == 'products' && hasSection(ownerId, 'products'))
+        || (collectionId == 'orders' && hasSection(ownerId, 'orders'))
+        || (collectionId == 'order_lines' && hasSection(ownerId, 'order_lines'))
+        || (collectionId == 'distributions' && hasSection(ownerId, 'distributions'))
+        || (collectionId == 'entries' && hasSection(ownerId, 'entries'))
+        || (collectionId == 'exits' && hasSection(ownerId, 'exits'))
+        || (collectionId == 'field_visits' && hasSection(ownerId, 'field_visits'))
+        || (collectionId == 'fertilizer_programs'
+          && (hasSection(ownerId, 'fertilizer_program') || hasSection(ownerId, 'fertilizer_archive') || hasSection(ownerId, 'engineer_space')))
+        || (collectionId == 'pv_records'
+          && (hasSection(ownerId, 'pv_archive') || hasSection(ownerId, 'engineer_space')));
     }
 
     function validCollection(collectionId) {
       return collectionId in [
-        'land_plots',
-        'farmers',
-        'farmer_files',
-        'products',
-        'orders',
-        'order_lines',
-        'distributions',
-        'entries',
-        'exits',
-        'field_visits',
-        'fertilizer_programs',
-        'pv_records'
+        'land_plots', 'farmers', 'farmer_files', 'products', 'orders',
+        'order_lines', 'distributions', 'entries', 'exits', 'field_visits',
+        'fertilizer_programs', 'pv_records'
       ];
     }
 
-    // حسابات المستخدمين
+    // User profile documents are private to their owner.
     match /users/{userId} {
-      allow get: if signedIn()
-        && request.auth.uid == userId;
-
+      allow get: if signedIn() && request.auth.uid == userId;
       allow list, create, update, delete: if false;
 
-      // حسابات العمال
+      // Workers can only be managed by the company admin.
       match /team_users/{workerUid} {
         allow read: if isAdmin(userId);
-
         allow create, update: if isAdmin(userId)
           && request.resource.data.uid == workerUid
-          && request.resource.data.role in [
-            'warehouse',
-            'engineer',
-            'worker'
-          ]
+          && request.resource.data.role in ['field', 'files', 'warehouse', 'worker', 'engineer']
           && request.resource.data.permissions is list;
-
         allow delete: if isAdmin(userId);
       }
 
-      // بيانات المواسم: القراءة للأعضاء، وإدارة المواسم للمدير فقط.
+      // Tasks: admin creates/manages; an assignee reads and updates only progress fields.
+      match /tasks/{taskId} {
+        allow read: if isAdmin(userId)
+          || (isMember(userId) && resource.data.assigneeUid == request.auth.uid);
+        allow create: if isAdmin(userId)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.assigneeUid is string;
+        allow update: if isAdmin(userId)
+          || (isMember(userId)
+            && resource.data.assigneeUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']));
+        allow delete: if isAdmin(userId);
+      }
+
+      // Seasons are visible to members; only the admin manages them.
       match /seasons/{seasonId} {
         allow read: if isMember(userId);
         allow create, update, delete: if isAdmin(userId);
 
-        // سجلات كل موسم. __legacy__ يقرأ المسار القديم نفسه دون نقل البيانات.
         match /collections/{collectionId}/records/{recordId} {
-          allow read, write: if isMember(userId)
-            && validCollection(collectionId);
+          allow read, write: if validCollection(collectionId)
+            && canAccessCollection(userId, collectionId);
         }
       }
 
-      // بيانات الشركة القديمة: تبقى كما هي للموسم الأول.
+      // Legacy company data remains in its original path.
       match /collections/{collectionId}/records/{recordId} {
-        allow read, write: if isMember(userId)
-          && validCollection(collectionId);
+        allow read, write: if validCollection(collectionId)
+          && canAccessCollection(userId, collectionId);
       }
     }
 
-    // دليل ربط العمال بالشركات
+    // Company directory: exact document gets only; admins create and maintain entries.
     match /team_directory/{emailId} {
-      allow get: if signedIn();
+      allow get: if signedIn()
+        && (request.auth.uid == resource.data.uid || isAdmin(resource.data.ownerUid));
       allow list: if false;
-
       allow create, update: if signedIn()
         && request.resource.data.ownerUid == request.auth.uid
         && isAdmin(request.auth.uid);
-
       allow delete: if signedIn()
         && resource.data.ownerUid == request.auth.uid
         && isAdmin(request.auth.uid);
