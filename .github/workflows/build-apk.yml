@@ -43,6 +43,7 @@ jobs:
       - name: Prepare web assets and sync Android
         run: |
           mkdir -p www
+
           cp -f index.html auth-rbac.js manifest.json sw.js icon.svg www/ 2>/dev/null || true
           cp -r icons www/ 2>/dev/null || true
 
@@ -63,8 +64,9 @@ jobs:
 
           npx cap sync android
 
-          if [ ! -f "node_modules/@capacitor/android/android/build.gradle" ]; then
-            echo "ERROR: node_modules/@capacitor/android/android/build.gradle not found!"
+          if [ ! -f "node_modules/@capacitor/android/capacitor/build.gradle" ]; then
+            echo "ERROR: Capacitor Android Gradle file not found!"
+            find node_modules/@capacitor/android -name "build.gradle" -print
             exit 1
           fi
 
@@ -81,8 +83,18 @@ jobs:
           chmod +x gradlew
           ./gradlew clean :app:assembleDebug --stacktrace
 
+      - name: Verify APK
+        run: |
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK" ]; then
+            echo "ERROR: APK file was not generated!"
+            exit 1
+          fi
+          ls -lh "$APK"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Ferm-Manager-APK
-          path: android/app/build
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
