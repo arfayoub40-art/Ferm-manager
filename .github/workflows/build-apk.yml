@@ -18,44 +18,31 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "20"
+          cache: "npm"
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: "temurin"
-          java-version: "17"
+          java-version: "21"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install Capacitor and Dependencies
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Verify Capacitor Installation
         run: |
-          if [ -f "package.json" ]; then
-            npm ci || npm install
-          else
-            npm init -y
-          fi
+          npx cap --version
+          test -f node_modules/@capacitor/android/capacitor/build.gradle
+          echo "Capacitor Android Gradle file found."
 
-          if [ ! -d "node_modules/@capacitor/android" ]; then
-            npm install @capacitor/core @capacitor/cli @capacitor/android
-          fi
-
-      - name: Prepare web assets and sync Android
+      - name: Prepare Android
         run: |
-          mkdir -p www
-
-          cp -f index.html auth-rbac.js manifest.json sw.js icon.svg www/ 2>/dev/null || true
-          cp -r icons www/ 2>/dev/null || true
-
           if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
-            cat << 'EOF' > capacitor.config.json
-          {
-            "appId": "com.fermmanager.dz",
-            "appName": "Ferm Manager DZ",
-            "webDir": "www",
-            "bundledWebRuntime": false
-          }
-          EOF
+            echo "ERROR: Capacitor configuration is missing."
+            exit 1
           fi
 
           if [ ! -d "android" ]; then
@@ -64,18 +51,21 @@ jobs:
 
           npx cap sync android
 
-          if [ ! -f "node_modules/@capacitor/android/capacitor/build.gradle" ]; then
-            echo "ERROR: Capacitor Android Gradle file not found!"
-            find node_modules/@capacitor/android -name "build.gradle" -print
-            exit 1
+          sed -i 's#../node_modules/@capacitor/android/android#../node_modules/@capacitor/android/capacitor#g' android/settings.gradle
+
+          grep -n "capacitor-android" android/settings.gradle
+
+          if [ -f "google-services.json" ]; then
+            cp google-services.json android/app/google-services.json
           fi
 
-      - name: Copy google-services.json
+      - name: Verify Android Configuration
         run: |
-          if [ -f "google-services.json" ]; then
-            mkdir -p android/app
-            cp -f google-services.json android/app/google-services.json
-          fi
+          test -f android/gradlew
+          test -f android/app/build.gradle
+          test -f android/app/google-services.json
+          test -f android/settings.gradle
+          echo "Android configuration verified."
 
       - name: Build Debug APK
         working-directory: android
@@ -86,10 +76,12 @@ jobs:
       - name: Verify APK
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK" ]; then
-            echo "ERROR: APK file was not generated!"
+
+          if [ ! -s "$APK" ]; then
+            echo "ERROR: APK was not generated."
             exit 1
           fi
+
           ls -lh "$APK"
 
       - name: Upload APK
