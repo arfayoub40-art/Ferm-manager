@@ -269,15 +269,25 @@ async function startCloudListeners(user){
   setSyncState('جارٍ التحقق من الحساب...',false);
   try{
     const directory=window.firebaseDb.collection('team_directory');
-    const emailId=encodeURIComponent((user.email||'').trim().toLowerCase());
-    // التوافق مع الشكلين الموجودين فعلياً في قاعدة البيانات:
-    // 1) وثيقة مفهرسة بالبريد الإلكتروني (الأسلوب الأحدث).
-    // 2) وثيقة مفهرسة بـ UID (الأسلوب الموجود في بعض الحسابات القديمة).
+    const email=(user.email||'').trim().toLowerCase();
+    const emailIds=[...new Set([encodeURIComponent(email),email].filter(Boolean))];
+    // نبحث أولاً بواسطة UID الموثوق من Firebase Authentication.
+    // هذا يمنع وثيقة بريد إلكتروني قديمة/مكررة من حجب عضوية المدير الصحيحة.
     const membership=await Promise.race([
       (async()=>{
-        let snap=await directory.doc(emailId).get();
-        if(!snap.exists && user.uid) snap=await directory.doc(user.uid).get();
-        return snap;
+        let snap=user.uid ? await directory.doc(user.uid).get() : null;
+        if(snap && snap.exists) return snap;
+        // توافق احتياطي مع الوثائق المفهرسة بالبريد الإلكتروني.
+        for(const id of emailIds){
+          try{
+            const candidate=await directory.doc(id).get();
+            if(candidate.exists && (candidate.data()||{}).uid===user.uid) return candidate;
+          }catch(err){
+            // قد تكون وثيقة البريد تخص مستخدماً آخر؛ لا نسمح لها بمنع فحص UID.
+            if(err && err.code!=='permission-denied') throw err;
+          }
+        }
+        return snap || {exists:false,data:()=>({})};
       })(),
       new Promise((_,reject)=>setTimeout(()=>reject(new Error('membership-timeout')),15000))
     ]);
