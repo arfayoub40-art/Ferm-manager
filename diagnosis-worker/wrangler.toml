@@ -1,0 +1,7 @@
+name = "farm-manager-dz-diagnosis"
+main = "worker.js"
+compatibility_date = "2026-12-10"
+
+[vars]
+FIREBASE_PROJECT_ID = "ferm-manager-dz"
+ALLOWED_ORIGINS = "https://ferm-manager-dz.web.app,https://ferm-manager-dz.firebaseapp.com,https://localhost,http://localhost,capacitor://localhost"

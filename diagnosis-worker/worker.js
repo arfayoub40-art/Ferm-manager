@@ -1,0 +1,145 @@
+const FIREBASE_CERTS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+let cachedKeys = null;
+let cachedKeysUntil = 0;
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }
+  });
+}
+function allowedOrigins(env) {
+  return String(env.ALLOWED_ORIGINS || '')
+    .split(',').map(x => x.trim()).filter(Boolean);
+}
+function corsHeaders(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  const allowed = allowedOrigins(env);
+  if (!origin || !allowed.includes(origin)) return {};
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin'
+  };
+}
+function b64urlToBytes(value) {
+  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
+  const raw = atob(padded);
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function decodeJwtPart(value) {
+  return JSON.parse(new TextDecoder().decode(b64urlToBytes(value)));
+}
+async function firebasePublicKeys() {
+  const now = Date.now();
+  if (cachedKeys && now < cachedKeysUntil) return cachedKeys;
+  const response = await fetch(FIREBASE_CERTS_URL, { cf: { cacheTtl: 300, cacheEverything: true } });
+  if (!response.ok) throw new Error('تعذر التحقق من جلسة Firebase حالياً.');
+  const data = await response.json();
+  const cacheControl = response.headers.get('Cache-Control') || '';
+  const maxAge = Number((cacheControl.match(/max-age=(\d+)/) || [])[1] || 300);
+  cachedKeys = data.keys || [];
+  cachedKeysUntil = now + Math.max(60, maxAge) * 1000;
+  return cachedKeys;
+}
+async function verifyFirebaseToken(request, env) {
+  const header = request.headers.get('Authorization') || '';
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) throw new Error('انتهت جلسة الدخول. سجّل الدخول مجدداً.');
+  const token = match[1].trim();
+  const parts = token.split('.');
+  if (parts.length !== 3) throw new Error('رمز الدخول غير صالح.');
+  const jwtHeader = decodeJwtPart(parts[0]);
+  const claims = decodeJwtPart(parts[1]);
+  if (jwtHeader.alg !== 'RS256' || !jwtHeader.kid) throw new Error('نوع رمز الدخول غير مدعوم.');
+  const projectId = env.FIREBASE_PROJECT_ID;
+  const now = Math.floor(Date.now() / 1000);
+  if (!projectId || claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}` ||
+      !claims.sub || claims.sub.length > 128 || !claims.exp || claims.exp <= now ||
+      !claims.iat || claims.iat > now + 60 || !claims.auth_time || claims.auth_time > now + 60) {
+    throw new Error('جلسة Firebase غير صالحة أو منتهية. سجّل الدخول مجدداً.');
+  }
+  const jwk = (await firebasePublicKeys()).find(key => key.kid === jwtHeader.kid);
+  if (!jwk) throw new Error('تعذر التحقق من هوية المستخدم. أعد تسجيل الدخول وحاول مجدداً.');
+  const publicKey = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, b64urlToBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  if (!valid) throw new Error('تعذر التحقق من توقيع جلسة الدخول.');
+  return { uid: claims.sub };
+}
+function cleanText(value, max = 500) {
+  return String(value ?? '').replace(/[<>]/g, '').slice(0, max).trim();
+}
+
+export default {
+  async fetch(request, env) {
+    const cors = corsHeaders(request, env);
+    const origin = request.headers.get('Origin') || '';
+    if (request.method === 'OPTIONS') {
+      if (origin && !allowedOrigins(env).includes(origin)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403);
+      return new Response(null, { status: 204, headers: cors });
+    }
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/health') {
+      return json({ ok: true, configured: !!env.GEMINI_API_KEY, service: 'farm-manager-diagnosis' }, 200, cors);
+    }
+    if (request.method !== 'POST' || url.pathname !== '/diagnose') return json({ error: 'المسار غير موجود.' }, 404, cors);
+    if (origin && !allowedOrigins(env).includes(origin)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403);
+    if (!env.GEMINI_API_KEY) return json({ error: 'لم يتم إعداد مفتاح Gemini في الخدمة الخلفية.' }, 503, cors);
+    const contentLength = Number(request.headers.get('Content-Length') || 0);
+    if (contentLength > 2400000) return json({ error: 'حجم الصور كبير. اختر حتى 3 صور مضغوطة.' }, 413, cors);
+    try {
+      try { await verifyFirebaseToken(request, env); }
+      catch (authError) { return json({ error: authError?.message || 'تعذر التحقق من جلسة الدخول.' }, 401, cors); }
+      const raw = await request.text();
+      if (new TextEncoder().encode(raw).length > 2400000) return json({ error: 'حجم الطلب أكبر من المسموح.' }, 413, cors);
+      let body;
+      try { body = JSON.parse(raw); }
+      catch { return json({ error: 'صيغة طلب التشخيص غير صالحة.' }, 400, cors); }
+      const images = Array.isArray(body.images) ? body.images.slice(0, 3) : [];
+      if (!images.length) return json({ error: 'أرسل صورة واحدة على الأقل للتحليل.' }, 400, cors);
+      const validImages = [];
+      for (const item of images) {
+        const mimeType = String(item.mimeType || '');
+        const data = String(item.data || '');
+        if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > 650000) {
+          return json({ error: 'إحدى الصور غير صالحة أو أكبر من الحد المسموح.' }, 400, cors);
+        }
+        validImages.push({ inlineData: { mimeType, data } });
+      }
+      const c = body.context || {};
+      const context = {
+        date: cleanText(c.date, 30), farmer: cleanText(c.farmer, 100), region: cleanText(c.region, 80),
+        commune: cleanText(c.commune, 80), plot_code: cleanText(c.plot_code, 60), plot_name: cleanText(c.plot_name, 100),
+        crop: cleanText(c.crop, 100), stage: cleanText(c.stage, 80), irrigation: cleanText(c.irrigation, 80),
+        plant_status: cleanText(c.plant_status, 80), weather: cleanText(c.weather, 80),
+        reported_pests: cleanText(c.reported_pests, 300), reported_problems: cleanText(c.reported_problems, 400),
+        soil_type: cleanText(c.soil_type, 80), area: cleanText(c.area, 30)
+      };
+      const prompt = `أنت مساعد تشخيص زراعي متخصص في المحاصيل الحقلية والخضر والأشجار المثمرة في الظروف المتوسطية وشبه الجافة وشمال أفريقيا. حلّل الصور المرفقة مع بيانات الزيارة التالية، واكتب تقريراً عملياً باللغة العربية الواضحة المناسبة لمهندس فلاحي في الجزائر.\n\nبيانات الزيارة (قد تكون بعض الخانات فارغة):\n${JSON.stringify(context, null, 2)}\n\nالمطلوب: 1) وصف العلامات المرئية فقط. 2) اذكر التشخيصات المحتملة مرتبة مع مستوى ثقة وصفي (مرتفع/متوسط/ضعيف) وسبب الترجيح، ولا تخترع نسبة مئوية. 3) فرّق بين المرض الفطري/البكتيري/الفيروسي والآفة الحشرية ونقص العناصر والإجهاد المائي أو الملوحة أو الحرارة عندما تسمح الصورة. 4) اذكر ما لا يمكن الجزم به من الصورة وما يلزم فحصه ميدانياً أو مخبرياً للتأكيد. 5) قدم إجراءات فورية آمنة ومتكاملة، ثم خيارات المكافحة المناسبة؛ لا تذكر جرعة مبيد أو خلطات كيميائية محددة ما لم تتوفر هوية المنتج والمادة الفعالة والملصق المحلي، ونبّه إلى الالتزام بملصق المبيد وفترة الأمان ومعدات الوقاية. 6) اقترح ما ينبغي تصويره أو قياسه في الزيارة القادمة. إذا كانت الصور لا تُظهر نباتاً أو أعراضاً واضحة، صرّح بذلك ولا تتكهن. لا تعتبر هذا التشخيص قراراً نهائياً ولا تصف علاجاً مؤكداً.`;
+      const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }, ...validImages] }],
+          generationConfig: { temperature: 0.2, maxOutputTokens: 3000 }
+        })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const status = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
+        const message = response.status === 429 ? 'تم بلوغ حد الاستخدام المؤقت لخدمة Gemini. انتظر قليلاً ثم أعد المحاولة.' :
+          response.status === 403 ? 'حساب Gemini أو المشروع غير مخوّل حالياً بتنفيذ التحليل. تحقق من توفر النموذج في Google AI Studio.' :
+          'تعذر على Gemini إتمام التحليل حالياً. حاول لاحقاً.';
+        return json({ error: message }, status, cors);
+      }
+      const analysis = (result.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\n').trim();
+      if (!analysis) return json({ error: 'لم تُرجع خدمة الذكاء الاصطناعي نتيجة نصية. أعد المحاولة بصورة أوضح.' }, 502, cors);
+      return json({ ok: true, model: 'gemini-3.5-flash-lite', analysis }, 200, cors);
+    } catch (error) {
+      return json({ error: 'تعذر الاتصال بخدمة التشخيص أو إكمال الطلب. حاول مجدداً بعد قليل.' }, 502, cors);
+    }
+  }
+};
