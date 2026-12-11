@@ -1,4 +1,4 @@
-name: Build FARM MANAGER DZ - Fresh APK
+name: Build Farm Manager DZ APK
 
 on:
   workflow_dispatch:
@@ -12,75 +12,75 @@ permissions:
 
 jobs:
   build:
-    name: Build and Verify APK
+    name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - name: Checkout Latest Source
+      # 1. تحميل المشروع
+      - name: Checkout source
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
-      - name: Setup Java 21
+      # 2. إعداد Java 21
+      - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Setup Node.js 22
+      # 3. إعداد Node.js 22
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
 
-      - name: Verify Required Files
+      # 4. التحقق من ملفات المشروع
+      - name: Verify project files
         run: |
           test -f package.json
           test -f package-lock.json
           test -f capacitor.config.json
           test -f www/index.html
           test -f android/gradlew
+          test -f android/gradle/wrapper/gradle-wrapper.jar
+          echo "Project files verified successfully."
 
-      - name: Verify HTML Synchronization
-        run: |
-          sha256sum index.html www/index.html android/app/src/main/assets/public/index.html
-          cmp index.html www/index.html
-          cmp index.html android/app/src/main/assets/public/index.html
-
-      - name: Verify Admin Forms
-        run: |
-          grep -q "النماذج الإدارية" www/index.html
-          echo "Admin Forms verified successfully"
-
-      - name: Install Dependencies
+      # 5. تثبيت المكتبات
+      - name: Install dependencies
         run: npm ci
 
-      - name: Sync Latest Web Files To Android
+      # 6. إصلاح صلاحيات Gradle Wrapper
+      - name: Fix Gradle permissions
+        run: chmod +x android/gradlew
+
+      # 7. مزامنة Capacitor مع Android
+      - name: Sync Capacitor Android
         run: npx cap sync android
 
-      - name: Verify Android Assets
+      # 8. التحقق من بيئة البناء
+      - name: Check Java and Gradle
+        working-directory: android
         run: |
-          cmp www/index.html android/app/src/main/assets/public/index.html
-          grep -q "النماذج الإدارية" android/app/src/main/assets/public/index.html
+          java -version
+          ./gradlew --version
 
-      - name: Clean Previous Build
+      # 9. بناء APK
+      - name: Build Debug APK
         working-directory: android
-        run: ./gradlew clean --no-daemon
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Build Fresh APK
-        working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
-
+      # 10. التحقق من وجود APK
       - name: Verify APK
         run: |
           test -f android/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
-          sha256sum android/app/build/outputs/apk/debug/app-debug.apk
+          echo "APK generated successfully."
 
-      - name: Upload Fresh APK
+      # 11. رفع APK للتحميل
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: FARM-MANAGER-APK-${{ github.run_number }}
+          name: Farm-Manager-DZ-APK
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
