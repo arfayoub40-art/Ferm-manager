@@ -1,18 +1,15 @@
-// Farm Manager DZ - Android build configuration
+// Farm Manager DZ - Android root build configuration
 
 buildscript {
     repositories {
         google()
-
-        // Alternative Maven Central mirror
+        // Google-hosted Maven Central mirror: reduces Maven Central HTTP 429 failures.
         maven {
             url 'https://maven-central.storage-download.googleapis.com/maven2/'
         }
-
         mavenCentral()
         gradlePluginPortal()
     }
-
     dependencies {
         classpath 'com.android.tools.build:gradle:8.7.2'
         classpath 'com.google.gms:google-services:4.4.2'
@@ -24,12 +21,9 @@ apply from: "variables.gradle"
 allprojects {
     repositories {
         google()
-
-        // Alternative Maven Central mirror
         maven {
             url 'https://maven-central.storage-download.googleapis.com/maven2/'
         }
-
         mavenCentral()
     }
 }

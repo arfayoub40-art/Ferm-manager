@@ -4,4 +4,6 @@ include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir =
     new File('./capacitor-cordova-android-plugins/')
 
+// Load the Capacitor Android module from the generated settings file.
+// This avoids pointing Gradle to the incorrect ../android directory.
 apply from: 'capacitor.settings.gradle'
