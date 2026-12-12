@@ -1,0 +1,51 @@
+تقرير إصلاحات ومراجعة Farm Manager DZ — 12-12-2026
+
+تم العمل على النسخة FARM_MANAGER_DZ_FARMER_DOCS_AUTO_UPDATE.zip مع الحفاظ على قاعدة بيانات Firebase ومساراتها وقواعد Firestore الحالية.
+
+1) أرشيف وثائق الفلاحين
+- تثبيت مسار اختيار الصور المتعددة والتصوير بالكاميرا في نموذج «ملفات الفلاح — إضافة سجل».
+- الصور تضغط قبل الحفظ وتُخزّن في attachments ضمن سجل farmer_files في Firestore، مع farmer_id لربطها بمعرف الفلاح.
+- دعم عرض الصور المحفوظة لكل فلاح في لوحة أرشيف مستقلة.
+- تحسين معاينة الصور قبل الحفظ لتعرض صورة مصغرة واسم الملف وإمكانية حذف الصورة المختارة.
+- دعم السجلات القديمة التي تحتوي attachment كعنصر منفرد، إلى جانب السجلات الجديدة التي تحتوي مصفوفة صور.
+- لا يتم حذف أو استبدال صور السجلات السابقة عند إضافة سجل جديد.
+- حد الرفع: 4 صور في السجل الواحد، وحجم بيانات الصورة بعد الضغط يقارب 200 KB كحد أعلى للصورة الواحدة.
+
+ملاحظة تقنية: التخزين الحالي داخل Firestore كبيانات صور مضغوطة، وليس Firebase Storage. لم تتغير قواعد Firestore. الحجم النهائي للسجل يجب أن يبقى دون حد Firestore البالغ 1 MiB؛ لذلك تم الإبقاء على حد 4 صور وضغط الصورة الواحدة.
+
+2) إصلاح تحديث Android
+- إضافة Capacitor native plugin باسم FarmUpdater.
+- يبدأ التنزيل من داخل التطبيق باستخدام Android DownloadManager.
+- إضافة BroadcastReceiver ثابت حتى يتمكن Android من تسجيل اكتمال التنزيل حتى إذا أُغلقت واجهة التطبيق أثناء التنزيل.
+- حفظ URI الخاص بملف APK بعد اكتمال التنزيل.
+- محاولة فتح مثبت Android تلقائياً بعد اكتمال التنزيل؛ إذا منع النظام ذلك أو تطلب إذن تثبيت من مصدر غير معروف، يبقى الملف محفوظاً ويمكن إعادة الضغط على زر التحديث لفتح المثبت.
+- إضافة إذن REQUEST_INSTALL_PACKAGES؛ يظل تأكيد التثبيت النهائي بيد المستخدم وفق قيود Android.
+- ربط زر تنزيل التحديث بالـ native plugin على Android، مع الإبقاء على رابط تنزيل عادي عند تشغيل نسخة الويب.
+
+3) حماية التوقيع والنشر
+- إزالة مسار نشر APK debug كتحديث للمستخدمين.
+- GitHub Actions يتوقف برسالة واضحة إذا لم تكن أسرار التوقيع الأربعة موجودة.
+- يتحقق من فك keystore ومن صلاحية كلمة المرور واسم المفتاح باستخدام keytool قبل البناء.
+- يبني Release APK موقعاً فقط، ثم يرفعه كـ GitHub Release.
+- يجب على صاحب المشروع إدخال نفس keystore التي وقّعت بها النسخة المثبتة على الهاتف. لا يمكن استنتاج أو استعادة المفتاح من ملفات المشروع وحدها.
+
+4) الملفات المعدلة
+- index.html و www/index.html (متطابقان).
+- app-version.js و www/app-version.js.
+- android/app/src/main/java/com/fermmanager/dz/MainActivity.java.
+- إضافة android/app/src/main/java/com/fermmanager/dz/FarmUpdaterPlugin.java.
+- إضافة android/app/src/main/java/com/fermmanager/dz/FarmDownloadReceiver.java.
+- android/app/src/main/AndroidManifest.xml.
+- .github/workflows/build-android.yml.
+- ANDROID_UPDATE_SETUP_AR.txt.
+
+5) الفحوصات
+- فحص JavaScript الداخلي في index.html بواسطة node --check: ناجح.
+- فحص app-version.js: ناجح.
+- تطابق index.html و www/index.html: ناجح.
+- تحليل YAML لسير GitHub Actions: ناجح.
+- فحص XML لملف AndroidManifest: ناجح.
+- لم يكتمل بناء Gradle محلياً لأن بيئة الفحص لا تستطيع الاتصال بـ services.gradle.org لتنزيل Gradle 8.11.1. يجب تشغيل GitHub Actions بعد إضافة أسرار التوقيع لإتمام اختبار البناء الحقيقي.
+- لم يتم تثبيت APK على هاتف فعلي في هذه البيئة؛ يجب اختبار دورة التنزيل والتثبيت على Android قبل اعتماد النشر.
+
+لم يتم تعديل firestore.rules أو auth-rbac.js أو حذف أي سجل من Firebase.
