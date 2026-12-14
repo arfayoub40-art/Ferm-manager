@@ -36,22 +36,28 @@ service cloud.firestore {
           && get(workerPath(ownerId)).data.permissions.hasAny([section, 'all']));
     }
 
-    function canAccessCollection(ownerId, collectionId) {
+    function workerRole(ownerId) {
+      return get(workerPath(ownerId)).data.role;
+    }
+
+    function roleCanRead(ownerId, collectionId) {
       return isAdmin(ownerId)
-        || (collectionId == 'land_plots' && hasSection(ownerId, 'land_plots'))
-        || (collectionId == 'farmers' && hasSection(ownerId, 'farmers'))
-        || (collectionId == 'farmer_files' && hasSection(ownerId, 'farmer_files'))
-        || (collectionId == 'products' && hasSection(ownerId, 'products'))
-        || (collectionId == 'orders' && hasSection(ownerId, 'orders'))
-        || (collectionId == 'order_lines' && hasSection(ownerId, 'order_lines'))
-        || (collectionId == 'distributions' && hasSection(ownerId, 'distributions'))
-        || (collectionId == 'entries' && hasSection(ownerId, 'entries'))
-        || (collectionId == 'exits' && hasSection(ownerId, 'exits'))
-        || (collectionId == 'field_visits' && hasSection(ownerId, 'field_visits'))
-        || (collectionId == 'fertilizer_programs'
-          && (hasSection(ownerId, 'fertilizer_program') || hasSection(ownerId, 'fertilizer_archive') || hasSection(ownerId, 'engineer_space')))
-        || (collectionId == 'pv_records'
-          && (hasSection(ownerId, 'pv_archive') || hasSection(ownerId, 'engineer_space')));
+        || (isMember(ownerId) && (
+          (workerRole(ownerId) == 'field' && collectionId in ['farmers','land_plots','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records'])
+          || (workerRole(ownerId) == 'files' && collectionId in ['farmers','farmer_files'])
+          || (workerRole(ownerId) == 'warehouse' && collectionId in ['farmers','products','orders','order_lines','distributions','entries','exits'])
+          || (workerRole(ownerId) in ['worker','engineer'] && hasSection(ownerId, collectionId))
+        ));
+    }
+
+    function roleCanWrite(ownerId, collectionId) {
+      return isAdmin(ownerId)
+        || (isMember(ownerId) && (
+          (workerRole(ownerId) == 'field' && collectionId in ['farmers','land_plots','field_visits','fertilizer_programs','pv_records'])
+          || (workerRole(ownerId) == 'files' && collectionId == 'farmer_files')
+          || (workerRole(ownerId) == 'warehouse' && collectionId in ['products','distributions','entries','exits'])
+          || (workerRole(ownerId) in ['worker','engineer'] && hasSection(ownerId, collectionId))
+        ));
     }
 
     function validCollection(collectionId) {
@@ -91,21 +97,33 @@ service cloud.firestore {
         allow delete: if isAdmin(userId);
       }
 
+      // Immutable audit trail: members may append their own events; only admin can read.
+      match /audit_logs/{logId} {
+        allow read: if isAdmin(userId);
+        allow create: if isMember(userId)
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.companyUid == userId
+          && request.resource.data.action in ['create','update','delete']
+          && request.resource.data.collection is string
+          && request.resource.data.recordId is string;
+        allow update, delete: if false;
+      }
+
       // Seasons are visible to members; only the admin manages them.
       match /seasons/{seasonId} {
         allow read: if isMember(userId);
         allow create, update, delete: if isAdmin(userId);
 
         match /collections/{collectionId}/records/{recordId} {
-          allow read, write: if validCollection(collectionId)
-            && canAccessCollection(userId, collectionId);
+          allow read: if validCollection(collectionId) && roleCanRead(userId, collectionId);
+          allow create, update, delete: if validCollection(collectionId) && roleCanWrite(userId, collectionId);
         }
       }
 
       // Legacy company data remains in its original path.
       match /collections/{collectionId}/records/{recordId} {
-        allow read, write: if validCollection(collectionId)
-          && canAccessCollection(userId, collectionId);
+        allow read: if validCollection(collectionId) && roleCanRead(userId, collectionId);
+        allow create, update, delete: if validCollection(collectionId) && roleCanWrite(userId, collectionId);
       }
     }
 
