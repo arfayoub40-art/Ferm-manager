@@ -67,7 +67,30 @@ async function verifyFirebaseToken(request, env) {
   const publicKey = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, b64urlToBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
   if (!valid) throw new Error('تعذر التحقق من توقيع جلسة الدخول.');
-  return { uid: claims.sub };
+  return { uid: claims.sub, email: claims.email || '' };
+}
+async function verifyCompanyDiagnosisAccess(request, env, identity) {
+  const projectId = env.FIREBASE_PROJECT_ID;
+  const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const emailId = String(identity.email || '').trim().toLowerCase();
+  const candidates = [identity.uid, emailId].filter(Boolean);
+  for (const documentId of [...new Set(candidates)]) {
+    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/team_directory/${encodeURIComponent(documentId)}`;
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (response.status === 404) continue;
+    if (!response.ok) throw new Error('تعذر التحقق من عضوية الشركة في Firestore.');
+    const doc = await response.json();
+    const fields = doc.fields || {};
+    const value = key => fields[key]?.stringValue ?? '';
+    const uid = value('uid'), ownerUid = value('ownerUid'), role = value('role');
+    const permissions = fields.permissions?.arrayValue?.values || [];
+    const permissionNames = permissions.map(x => x.stringValue || '').filter(Boolean);
+    if (uid !== identity.uid || !ownerUid || !role) continue;
+    const isAdmin = ['admin','مسؤول','مدير','مدير الشركة'].includes(role);
+    const canDiagnose = isAdmin || (['field','engineer','worker'].includes(role) && permissionNames.some(x => ['all','field_visits','engineer_space'].includes(x)));
+    return { allowed: canDiagnose, ownerUid, role };
+  }
+  return { allowed: false };
 }
 function cleanText(value, max = 500) {
   return String(value ?? '').replace(/[<>]/g, '').slice(0, max).trim();
@@ -91,8 +114,15 @@ export default {
     const contentLength = Number(request.headers.get('Content-Length') || 0);
     if (contentLength > 2400000) return json({ error: 'حجم الصور كبير. اختر حتى 3 صور مضغوطة.' }, 413, cors);
     try {
-      try { await verifyFirebaseToken(request, env); }
+      let identity;
+      try { identity = await verifyFirebaseToken(request, env); }
       catch (authError) { return json({ error: authError?.message || 'تعذر التحقق من جلسة الدخول.' }, 401, cors); }
+      try {
+        const membership = await verifyCompanyDiagnosisAccess(request, env, identity);
+        if (!membership.allowed) return json({ error: 'حسابك غير مرتبط بعضوية تملك صلاحية المتابعة الميدانية أو التشخيص الزراعي.' }, 403, cors);
+      } catch (membershipError) {
+        return json({ error: membershipError?.message || 'تعذر التحقق من صلاحية التشخيص.' }, 503, cors);
+      }
       const raw = await request.text();
       if (new TextEncoder().encode(raw).length > 2400000) return json({ error: 'حجم الطلب أكبر من المسموح.' }, 413, cors);
       let body;
