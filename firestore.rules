@@ -127,6 +127,16 @@ service cloud.firestore {
       }
     }
 
+    // Weather alerts are shared with all company team members; only admin/field roles create or update them.
+    match /users/{userId}/weather_alerts/{alertId} {
+      allow read: if isMember(userId);
+      allow create: if isAdmin(userId) || (isMember(userId) && workerRole(userId) == 'field'
+        && request.resource.data.companyUid == userId
+        && request.resource.data.targetRoles is list);
+      allow update: if isAdmin(userId) || (isMember(userId) && workerRole(userId) == 'field');
+      allow delete: if isAdmin(userId);
+    }
+
     // Company directory: exact document gets only; admins create and maintain entries.
     match /team_directory/{emailId} {
       allow get: if signedIn()
