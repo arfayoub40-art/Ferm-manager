@@ -1183,7 +1183,17 @@ function editor(k){
  const unitSelect=form.elements.unit,unitOther=form.elements.unit_other;if(unitSelect&&unitOther)unitSelect.addEventListener('change',()=>{unitOther.hidden=unitSelect.value!=='Autre';if(unitOther.hidden)unitOther.value='';});
   const refSelect=form.elements.reference,refOther=form.elements.reference_other;
   if(refSelect&&refOther){const syncRef=()=>{refOther.hidden=refSelect.value!=='Autre';refOther.required=refSelect.value==='Autre';if(refSelect.value!=='Autre')refOther.value='';};refSelect.addEventListener('change',syncRef);syncRef();}
- form.onsubmit=async e=>{e.preventDefault();let obj=Object.fromEntries(new FormData(form));
+ let formSaving=false;
+ form.onsubmit=async e=>{
+  e.preventDefault();
+  if(formSaving)return;
+  const submitButton=form.querySelector('button[type="submit"],button:not([type])');
+  const message=$('msg');
+  formSaving=true;
+  if(submitButton){submitButton.disabled=true;submitButton.dataset.originalText=submitButton.textContent;submitButton.textContent='جارٍ الحفظ...';}
+  if(message){message.setAttribute('role','status');message.setAttribute('aria-live','polite');message.textContent='جارٍ حفظ البيانات...';}
+  try{
+  let obj=Object.fromEntries(new FormData(form));
   if(k==='land_plots'){if(obj.irrigation_source==='أخرى'||obj.irrigation_source==='مصدر آخر'){obj.irrigation_source=String(obj.irrigation_source_other||'').trim();if(!obj.irrigation_source){$('msg').textContent='اكتب مصدر السقي الجديد.';return;}}delete obj.irrigation_source_other;}
   if(k==='farmers'){if(obj.region==='__OTHER__'){obj.region=String(obj.region_other||'').trim();if(!obj.region){$('msg').textContent='اكتب اسم المنطقة الجديدة أو اترك المنطقة دون تحديد.';return;}}else obj.region=String(obj.region||'').trim();delete obj.region_other;}
   let multiStockItems=[];
@@ -1253,6 +1263,13 @@ function editor(k){
   if(k==='farmers'&&get(k).some(x=>farmerKey(x.name)===farmerKey(obj.name))){if(!confirm('يوجد فلاح بنفس الاسم. هل تريد تسجيله على أي حال؟'))return;}
   if(k==='products'&&get(k).some(x=>farmerKey(x.name)===farmerKey(obj.name))){$('msg').textContent='هذا المنتج مسجل مسبقاً. اختره من قائمة المنتجات في سجل العملية.';return;}
   let a=get(k);a.unshift(obj);const saved=await put(k,a);form.reset();form.dataset.dirty='false';if(k==='farmer_files'){selectedFarmerDocs=[];syncFarmerDocs();}if(unitOther)unitOther.hidden=true;if(k==='land_plots'){['plotSeedQualityOther','plotSeedGenerationOther'].forEach(x=>$(x)?.classList.add('hidden'));}if(isVisit){form.elements.date.value=localToday();form.querySelectorAll('[data-harvest-field]').forEach(el=>el.classList.add('hidden'));form.elements.plot_code.innerHTML='<option value="">اختر الفلاح أولاً (اختياري)</option>';form.elements.plot_code.disabled=true;updateVisitStageFields();visitSelectedFiles=[];visitDiagnosisResult=null;syncVisitFileInputs();$('visitPhotoPreview').textContent='لم يتم اختيار صور بعد.';if($('visitAiResult'))$('visitAiResult').textContent='';if($('visitAiStatus'))$('visitAiStatus').textContent='اختر صوراً واضحة للمحصول ثم اضغط تحليل الصور.';} $('msg').textContent=saved?'تم حفظ المعلومات ومزامنتها بنجاح.':'تم حفظ المعلومات محلياً، لكن تعذرت مزامنتها مع Firebase. لا تحذف بيانات التطبيق؛ تحقق من الاتصال ثم أعد المزامنة.';load(k)
+  }catch(err){
+   console.error('Farm Manager form save failed ('+k+'):',err);
+   if(message)message.textContent='تعذر حفظ السجل: '+(err&&err.message?err.message:'حدث خطأ غير معروف')+'. لم يتم تأكيد الحفظ؛ تحقق من السجل قبل إعادة المحاولة.';
+  }finally{
+   formSaving=false;
+   if(submitButton){submitButton.disabled=false;submitButton.textContent=submitButton.dataset.originalText||'حفظ';delete submitButton.dataset.originalText;}
+  }
  };
  $('search').oninput=()=>load(k);$('refresh').onclick=()=>load(k);load(k)
 }
