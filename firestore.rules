@@ -42,7 +42,7 @@ service cloud.firestore {
 
     function roleCanRead(ownerId, collectionId) {
       return isAdmin(ownerId)
-        || (isMember(ownerId) && (
+        || (collectionId != 'admin_forms' && isMember(ownerId) && (
           (workerRole(ownerId) == 'field' && collectionId in ['farmers','land_plots','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records'])
           || (workerRole(ownerId) == 'files' && collectionId in ['farmers','farmer_files'])
           || (workerRole(ownerId) == 'warehouse' && collectionId in ['farmers','products','orders','order_lines','distributions','entries','exits'])
@@ -52,7 +52,7 @@ service cloud.firestore {
 
     function roleCanWrite(ownerId, collectionId) {
       return isAdmin(ownerId)
-        || (isMember(ownerId) && (
+        || (collectionId != 'admin_forms' && isMember(ownerId) && (
           (workerRole(ownerId) == 'field' && collectionId in ['farmers','land_plots','field_visits','fertilizer_programs','pv_records'])
           || (workerRole(ownerId) == 'files' && collectionId == 'farmer_files')
           || (workerRole(ownerId) == 'warehouse' && collectionId in ['products','distributions','entries','exits'])
@@ -64,7 +64,7 @@ service cloud.firestore {
       return collectionId in [
         'land_plots', 'farmers', 'farmer_files', 'products', 'orders',
         'order_lines', 'distributions', 'entries', 'exits', 'field_visits',
-        'fertilizer_programs', 'pv_records'
+        'fertilizer_programs', 'pv_records', 'admin_forms'
       ];
     }
 
