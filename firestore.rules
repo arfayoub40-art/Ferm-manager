@@ -28,9 +28,18 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId)).data.status == 'active'));
     }
 
+    // Central administrators are allow-listed server-side in central_admins/{UID}
+    // (active == true). They can open the data of any ACTIVE branch from the
+    // central branches register. The document is never readable by clients.
+    function isCentralAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/central_admins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/central_admins/$(request.auth.uid)).data.active == true;
+    }
+
     function isAdmin(ownerId) {
       return signedIn()
-        && request.auth.uid == ownerId
+        && (request.auth.uid == ownerId || isCentralAdmin())
         && exists(userPath(ownerId))
         && branchIsActive(ownerId)
         && get(userPath(ownerId)).data.role in ["admin", "مسؤول", "مدير", "مدير الشركة"];
@@ -183,15 +192,13 @@ service cloud.firestore {
         && (request.auth.uid == resource.data.uid || isAdmin(resource.data.ownerUid));
       allow list: if false;
       allow create: if signedIn()
-        && request.resource.data.ownerUid == request.auth.uid
-        && isAdmin(request.auth.uid);
+        && request.resource.data.ownerUid is string
+        && isAdmin(request.resource.data.ownerUid);
       allow update: if signedIn()
-        && resource.data.ownerUid == request.auth.uid
-        && request.resource.data.ownerUid == request.auth.uid
-        && isAdmin(request.auth.uid);
+        && resource.data.ownerUid == request.resource.data.ownerUid
+        && isAdmin(resource.data.ownerUid);
       allow delete: if signedIn()
-        && resource.data.ownerUid == request.auth.uid
-        && isAdmin(request.auth.uid);
+        && isAdmin(resource.data.ownerUid);
     }
     // Branch directory: client access is read-only and restricted to the
     // branch manager. Provisioning is performed only by the trusted callable.

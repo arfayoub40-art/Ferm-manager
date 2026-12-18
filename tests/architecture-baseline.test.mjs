@@ -27,7 +27,9 @@ assert.ok(pkg.dependencies['@capacitor/core'], 'Capacitor core dependency missin
 
 const appHtml = text('index.html');
 assert.match(appHtml, /function nav\(\)[\s\S]*?navEl\.style\.display='';/, 'Navigation groups and sections must remain visible on every section');
-assert.match(appHtml, /const GROUPS=\[\['🏠 الرئيسية'/, 'Main navigation groups must remain defined');
+assert.match(appHtml, /const GROUPS=\[\['👨‍🌾 الفلاحون والأراضي'/, 'Main navigation groups must remain defined');
+assert.ok(appHtml.includes("(active==='dashboard'||active==='worker_home')?'الرئيسية'"), 'Dashboard label must be renamed to الرئيسية');
+assert.ok(!appHtml.includes("['🗃️ أخرى',other]"), 'The extra navigation group must be removed');
 
 const rules = text('firestore.rules');
 for (const collection of ['land_plots','farmers','farmer_files','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records','admin_forms']) {

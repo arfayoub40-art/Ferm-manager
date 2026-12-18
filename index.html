@@ -189,6 +189,83 @@ body{font-size:calc(clamp(14px,1.15vw + 10px,17px)*var(--user-font-scale))}
 #records.field-visits-compact>table th:last-child,#records.field-visits-compact>table td:last-child{width:10%;}
 #records.field-visits-compact .record-details{min-width:0;}
 #records.field-visits-compact .record-details dl{grid-template-columns:minmax(95px,auto) minmax(0,1fr);}
+
+/* ===== تحسين العرض V2: ألوان أوضح، خطوط مقروءة، وإطارات تتكيف مع المحتوى ===== */
+:root{--ink:#17301f;--muted:#4b6054;--line:#c3d6c9;--bg:#f3f8f4;--g:#065a37;--g2:#0a7447;--mint:#e3f2e8;--space:clamp(8px,1.2vw,14px);--fs-base:calc(clamp(15px,.3vw + 14px,17px)*var(--user-font-scale,1));--fs-small:calc(clamp(12.5px,.2vw + 12px,14px)*var(--user-font-scale,1))}
+@media screen{
+body{font-family:"Segoe UI","Noto Sans Arabic","Noto Naskh Arabic",Tahoma,Arial,sans-serif;font-size:var(--fs-base);line-height:1.65;-webkit-text-size-adjust:100%;text-rendering:optimizeLegibility;background:linear-gradient(160deg,#f6faf7,#edf4ef) fixed;color:var(--ink)}
+::selection{background:#cfe8d7;color:#0d2a1a}
+a{color:#0a6a45}
+.wrap{max-width:min(1360px,100%)}
+header{background:linear-gradient(120deg,#05482f,#087346)}
+header h1{font-size:clamp(18px,1.2vw + 14px,24px);line-height:1.35}
+.syncbar{font-size:var(--fs-small)}
+.syncbar button{min-height:34px;padding:6px 12px;font-size:var(--fs-small);border-color:#ffffffa0;background:#ffffff26}
+.syncbar button:hover{background:#ffffff3d}
+
+/* الإطارات: تتمدد وفق المحتوى بدلاً من أعمدة ثابتة */
+.panel{padding:clamp(12px,1.6vw,20px);margin-bottom:var(--space);border-radius:14px;border-color:var(--line)}
+.panel h2{font-size:clamp(17px,.9vw + 14px,21px);line-height:1.45}
+.panel h3{font-size:clamp(15px,.6vw + 13px,18px);line-height:1.45}
+.cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,clamp(165px,16vw,230px)),1fr))!important;gap:var(--space)}
+.card{padding:12px 14px;height:auto;min-height:0;overflow-wrap:anywhere}
+.card span{font-size:var(--fs-small);color:var(--muted)}
+.card strong{font-size:clamp(20px,1.6vw + 14px,28px);line-height:1.3;overflow-wrap:anywhere}
+.form{grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr))!important;gap:10px 14px}
+.side{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px;padding:10px}
+.wrap{padding-bottom:84px}
+.nav,#nav .nav{min-height:46px;padding:8px 9px;font-size:calc(13px*var(--user-font-scale,1));line-height:1.35}
+#nav button.nav-group{min-height:44px!important;padding:8px 10px!important;font-size:calc(13.5px*var(--user-font-scale,1))!important;line-height:1.35!important}
+
+/* الخط: وزن عادي للنص وعريض للعناوين والأزرار فقط */
+#view,#view table,#view td,#view p,#view span,#view dd,#view .hint{font-weight:500}
+#view th,#view label,#view strong,#view h1,#view h2,#view h3,#view summary,#view button,#view .btn{font-weight:700}
+#view .hint,#view small,#view .field label{font-size:var(--fs-small);line-height:1.7}
+#view .hint{color:var(--muted)}
+#view .field label{color:#2b4a39}
+
+/* الحقول والأزرار: أحجام مريحة للمس والقراءة */
+#view input,#view select,#view textarea,.auth-card input{font-size:calc(14px*var(--user-font-scale,1));min-height:40px;padding:8px 11px;border:1px solid #a9c2b1;border-radius:9px;color:var(--ink);background:#fff}
+#view textarea{min-height:90px;line-height:1.6;resize:vertical}
+#view input::placeholder,#view textarea::placeholder{color:#7a8c81}
+#view input:disabled,#view select:disabled,#view textarea:disabled{background:#eef2ee;color:#6a7a70}
+input:focus,select:focus,textarea:focus{outline:3px solid #9fd2b1;outline-offset:1px;border-color:#2f8f5f}
+button:focus-visible,.btn:focus-visible,.nav:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #2f8f5f;outline-offset:2px}
+#view .btn:not(.icon-action){font-size:calc(13.5px*var(--user-font-scale,1));min-height:36px;padding:7px 14px;border-radius:9px;line-height:1.3}
+.btn{background:#0a6f44}
+.btn:hover{filter:brightness(.94)}
+.btn:disabled,button:disabled{opacity:.55;cursor:not-allowed}
+.btn.light{background:#e0f0e5;color:#06502f;border:1px solid #8fbf9f}
+.btn.red{background:#a63a34;color:#fff}
+.btn.report{background:#fff1c9;color:#5a4410;border:1px solid #d9b84f}
+#view .icon-action{width:34px;height:32px;min-width:34px;font-size:15px}
+
+/* الجداول: خط أكبر ومسافات أوضح، وتتكيف الأعمدة مع المحتوى */
+.tablewrap{border-color:var(--line);border-radius:12px}
+#view th,#view td{padding:9px 11px;font-size:var(--fs-small);line-height:1.55;vertical-align:middle}
+th{background:#d9eadf;color:#17402a;border-bottom:2px solid #a9c8b5}
+td{border-bottom-color:#d3e2d8}
+tbody tr:nth-child(even){background:#f4f9f5}
+tbody tr:hover{background:#e4f1e8}
+#view .record-details summary,#view .record-details dt,#view .record-details dd{font-size:var(--fs-small)}
+#view #records.land-plots-compact>table th,#view #records.land-plots-compact>table td,#view #records.field-visits-compact>table th,#view #records.field-visits-compact>table td{font-size:var(--fs-small);padding:6px 7px;line-height:1.5}
+#view #records .record-actions .icon-action,#view #records .record-actions .btn.report{min-height:30px;height:auto;min-width:32px;font-size:13px}
+#view #records.land-plots-compact .record-details dt,#view #records.land-plots-compact .record-details dd,#view #records.field-visits-compact .record-details dt,#view #records.field-visits-compact .record-details dd{font-size:var(--fs-small)}
+.summary-panel{border-radius:12px;padding:12px}
+
+/* الجوال: لا نصغّر الخط تحت حدود القراءة */
+@media(max-width:600px){
+ .panel{padding:11px;border-radius:12px}
+ #view th,#view td{padding:7px 7px;font-size:12.5px}
+ #view #records.land-plots-compact>table th,#view #records.land-plots-compact>table td,#view #records.field-visits-compact>table th,#view #records.field-visits-compact>table td{font-size:12.5px;padding:5px 5px}
+ .tablewrap th,.tablewrap td{font-size:12.5px}
+}
+@media(max-width:380px){#view th,#view td,.tablewrap th,.tablewrap td{font-size:12px;padding:6px 5px}}
+@media(pointer:coarse){#view input,#view select,#view textarea,.auth-card input,.auth-card select{font-size:16px}}
+.auth-card{width:min(460px,100%);max-height:calc(100dvh - 24px);overflow:auto}
+.auth-card input{font-size:16px}
+.auth-msg{font-size:var(--fs-small);line-height:1.6}
+}
 </style></head><body><header><div><h1>🌾 التسيير الفلاحي</h1><small>نظام إدارة ومتابعة النشاط الفلاحي</small></div><div class="syncbar"><span id="syncState"><i class="sync-dot"></i> غير متصل</span><span id="userEmail"></span><button id="logoutBtn" type="button">تسجيل الخروج</button></div></header><div class="auth-screen" id="authScreen"><div class="auth-card"><h2>🌾 التسيير الفلاحي</h2><p>سجّل الدخول للوصول إلى بيانات شركتك ومزامنتها بين الأجهزة.</p><input id="authEmail" type="email" autocomplete="email" placeholder="البريد الإلكتروني"><input id="authPassword" type="password" autocomplete="current-password" placeholder="كلمة المرور (6 أحرف على الأقل)"><div><button id="loginBtn">تسجيل الدخول</button></div><div id="authMsg" class="auth-msg"></div><small>تحتاج إلى اتصال بالإنترنت لأول تسجيل دخول أو إنشاء حساب. بعد ذلك يدعم التطبيق العمل دون اتصال على هذا الجهاز.</small></div></div><main class="wrap" id="appMain" style="display:none"><div class="layout"><section><aside class="side" id="nav" aria-label="أقسام التطبيق"></aside><div id="view"></div></section></div></main>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
@@ -271,6 +348,29 @@ async function verifyBranchStatus(user,source='server'){
 function watchBranchStatus(user){if(!branchId)return;const ref=window.firebaseDb.collection('branches').doc(branchId);branchStatusUnsub=ref.onSnapshot(snap=>{const d=snap.exists?(snap.data()||{}):{};if(!snap.exists||d.managerUid!==user.uid||d.status!=='active')showBranchLock();else{branchAccess='active';showBranchActive();}},()=>{branchAccess='unknown';showBranchLock('تعذر متابعة حالة الفرع. أوقف التطبيق العمليات حتى التحقق من الحالة.');});}
 
 
+// ===== دخول المدير المركزي إلى أقسام فرع محدد من سجل الفروع =====
+const BRANCH_VIEW_KEY='farm_central_view_branch',BRANCH_VIEW_BACK_KEY='farm_open_central_admin';
+let viewingBranch=null;
+function clearBranchView(){try{sessionStorage.removeItem(BRANCH_VIEW_KEY);}catch(e){}viewingBranch=null;}
+function enterBranchView(branch){
+  try{
+    sessionStorage.setItem(BRANCH_VIEW_KEY,JSON.stringify({id:String(branch.id||''),name:String(branch.name||''),managerUid:String(branch.managerUid||'')}));
+    sessionStorage.removeItem(BRANCH_VIEW_BACK_KEY);
+  }catch(e){alert('تعذر فتح الفرع على هذا الجهاز: '+(e.message||e));return;}
+  location.reload();
+}
+function exitBranchView(){
+  clearBranchView();
+  try{sessionStorage.setItem(BRANCH_VIEW_BACK_KEY,'1');}catch(e){}
+  location.reload();
+}
+function renderBranchViewBanner(){
+  const main=document.getElementById('appMain');if(!main||!viewingBranch)return;
+  let el=document.getElementById('branchViewBanner');
+  if(!el){el=document.createElement('div');el.id='branchViewBanner';el.style.cssText='position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#fff3df;border-bottom:2px solid #dfbd75;color:#5b3e00;font-weight:700';main.insertBefore(el,main.firstChild);}
+  el.innerHTML='<span>🏢 أنت تتصفح الفرع: '+esc(viewingBranch.name||viewingBranch.id)+' بصفة مدير مركزي — أي تعديل يُحفظ في بيانات هذا الفرع.</span><button type="button" class="btn light" id="branchViewExit">↩️ العودة للإدارة المركزية</button>';
+  document.getElementById('branchViewExit').onclick=exitBranchView;
+}
 let activeSeasonId=null, activeSeasonName='', activeSeasonLegacy=false;
 function getSeasonCollectionsRef(){
   const company=window.firebaseDb.collection('users').doc(companyUid||activeUser?.uid);
@@ -368,7 +468,7 @@ async function startCloudListeners(user){
       // توحيد تسميات المدير القديمة والجديدة حتى تعمل واجهة RBAC بشكل صحيح.
       const normalizedRole=(['admin','مسؤول','مدير','مدير الشركة'].includes(rawRole))?'admin':rawRole;
       companyUid=m.ownerUid; currentRole=normalizedRole; branchId=String(m.branchId||'').trim()||null;
-      currentPermissions=Array.isArray(m.permissions)?m.permissions:[]; currentAccess=(m.access&&typeof m.access==='object')?m.access:{};
+      currentPermissions=Array.isArray(m.permissions)?m.permissions:[]; currentAccess=(m.access&&typeof m.access==='object')?m.access:{}; window.currentWorkerName=String(m.name||'').trim();
     }else{
       // توافق آمن مع حساب مالك الشركة القديم: نتحقق من وثيقة المستخدم الذاتية
       // ولا نمنح المدير إلا إذا كان role محفوظاً صراحةً كإحدى تسميات المدير.
@@ -414,6 +514,24 @@ async function startCloudListeners(user){
   }
 
 
+  // دخول المدير المركزي إلى بيانات فرع محدد: تُتحقق صفته من خدمة الإدارة المركزية،
+  // وتفرض قواعد Firestore الصلاحية فعلياً (central_admins/{UID}.active == true).
+  viewingBranch=null;
+  let requestedBranch=null;try{requestedBranch=JSON.parse(sessionStorage.getItem(BRANCH_VIEW_KEY)||'null');}catch(e){}
+  if(requestedBranch){
+    let allowedBranchView=false;
+    try{
+      if(currentRole==='admin'&&companyUid===user.uid&&!branchId&&/^[A-Za-z0-9_-]{6,128}$/.test(String(requestedBranch.managerUid||''))){
+        const st=await centralAdminApi('/central/status');allowedBranchView=!!(st&&st.isCentralAdmin);
+      }
+    }catch(e){console.warn('تعذر التحقق من صفة المدير المركزي لفتح الفرع:',e);}
+    if(allowedBranchView){
+      viewingBranch={id:String(requestedBranch.id||''),name:String(requestedBranch.name||''),managerUid:String(requestedBranch.managerUid)};
+      companyUid=viewingBranch.managerUid;currentRole='admin';currentPermissions=[];currentAccess={};
+    }else{
+      clearBranchView();window.__branchViewError='تعذر فتح الفرع: لم يتم التحقق من صفة المدير المركزي. تم الدخول إلى حسابك الأصلي.';
+    }
+  }
   // التحقق من حالة الفرع من الخادم قبل فتح أي قسم أو تحميل الموسم.
   if(branchId){if(!await verifyBranchStatus(user,'server'))return;watchBranchStatus(user);}
   // اختيار الموسم قبل فتح الواجهة الرئيسية
@@ -425,11 +543,22 @@ async function startCloudListeners(user){
   // صلاحيات الوصول الجديدة هي المرجع الأساسي: لا نفرض قائمة ثابتة حسب المنصب.
   // كل واجهة تُربط بمجموعة Firestore الفعلية التي تحتاجها.
   const uiCollectionMap={engineer_space:['field_visits'],fertilizer_program:['fertilizer_programs'],fertilizer_archive:['fertilizer_programs'],pv_archive:['pv_records'],farmer_search:['farmers'],tracking:['orders'],orders:['orders']};
-  const accessMap=currentAccess&&typeof currentAccess==='object'?currentAccess:{};
+  // Normalize both UI section keys and Firestore collection keys to one canonical map.
+  // Older builds sometimes saved aliases such as engineer_space instead of field_visits.
+  const ACCESS_COLLECTION_ALIASES={engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders'};
+  const rawAccess=currentAccess&&typeof currentAccess==='object'?currentAccess:{};
+  const accessMap={};
+  Object.entries(rawAccess).forEach(([key,actions])=>{
+    if(!actions||typeof actions!=='object')return;
+    const canonical=ACCESS_COLLECTION_ALIASES[key]||key;
+    const prior=accessMap[canonical]||{};
+    accessMap[canonical]={read:prior.read===true||actions.read===true,create:prior.create===true||actions.create===true,update:prior.update===true||actions.update===true,delete:prior.delete===true||actions.delete===true};
+  });
+  currentAccess=accessMap;
   const hasNewAccess=Object.keys(accessMap).length>0;
   const allowedCollections=new Set();
   if(currentRole!=='admin'&&hasNewAccess){
-    Object.entries(accessMap).forEach(([collection,actions])=>{if(actions&&actions.read===true)allowedCollections.add(collection);});
+    Object.entries(accessMap).forEach(([collection,actions])=>{if(actions&&actions.read===true&&allNames.includes(collection))allowedCollections.add(collection);});
   }else if(currentRole!=='admin'){
     const legacyMap={engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders'};
     currentPermissions.forEach(key=>allowedCollections.add(legacyMap[key]||key));
@@ -442,7 +571,7 @@ async function startCloudListeners(user){
   document.getElementById('authScreen').style.display='none';
   document.getElementById('appMain').style.display='block';
   checkCentralAdministrator();
-  document.getElementById('userEmail').textContent=(user.email||'')+' — '+(currentRole==='admin'?'مدير':'عامل');document.getElementById('logoutBtn').style.display='inline-block';addSeasonSwitchButton();
+  document.getElementById('userEmail').textContent=(user.email||'')+' — '+(currentRole==='admin'?'مدير':'عامل');document.getElementById('logoutBtn').style.display='inline-block';addSeasonSwitchButton();renderBranchViewBanner();
   showAuthMessage(''); setSyncState('تم الدخول — جارٍ تحميل البيانات...',false);
   render();
   names.forEach(name=>{
@@ -549,7 +678,7 @@ function authError(e){const map={'auth/invalid-email':'البريد الإلكت
 </script>
 <script>
 const defs={land_plots:{title:'سجل القطع الأرضية',fields:[['plot_code','رمز القطعة','text'],['plot_name','اسم القطعة','text'],['farmer','اسم الفلاح المسؤول','text'],['sowing_date','تاريخ الزرع','date'],['seed_quality','نوعية البذور','select:vitro,samito,carioca,imilio lepido,chichio,cor,autre'],['seed_dose_per_ha','جرعة البذور في الهكتار','number'],['seed_generation','الجيل (اختياري)','select:G4,R1,R2,R3,autre'],['commune','البلدية','text'],['area','المساحة (هكتار)','number'],['soil_type','نوع التربة','select:رملية,طينية,طميية,مختلطة,غير محددة'],['irrigation_source','مصدر السقي','select:بئر,شبكة,مياه الأمطار,مصدر آخر,غير محدد'],['ownership','طبيعة الاستغلال','select:ملكية,كراء,استغلال آخر'],['location','الموقع أو الإحداثيات (اختياري)','text'],['notes','ملاحظات عن القطعة','text']]},farmers:{title:'الفلاحون',fields:[['name','اسم الفلاح','text'],['phone','الهاتف','tel'],['commune','البلدية','text'],['region','المنطقة','text'],['code','كود الفلاح','text'],['area','المساحة (هكتار)','number'],['notes','ملاحظات','text']]},farmer_files:{title:'ملف الفلاح',fields:[['farmer','اسم الفلاح','text'],['farmer_code','كود الفلاح','text'],['commune','البلدية','text'],['map_license','رخصة اقتناء سماد MAP','select:نعم,لا'],['urea_license','رخصة اقتناء سماد اليوريا','select:نعم,لا'],['program_license','رخصة اقتناء البرنامج','select:نعم,لا'],['investment_card','بطاقة بيانات المستثمرة','select:نعم,لا'],['farmer_card','بطاقة الفلاح','select:نعم,لا'],['nif','رقم التعريف الجبائي NIF','select:نعم,لا'],['check','الشاك','select:نعم,لا'],['invoice_stamp','كاشي الفاتورة','select:نعم,لا'],['notes','ملاحظة حول الحقل','text']]},products:{title:'المنتجات والمخزون',fields:[['code','كود المنتج','text'],['name','اسم المنتج','text'],['type','الصنف / النوع','text'],['source','المصدر','text'],['reference','المرجع (اختياري)','text'],['opening','الكمية المتوفرة حالياً','number'],['unit','الوحدة','text'],['unit_price','السعر المرجعي للوحدة','number'],['alert','حد التنبيه','number']]},orders:{title:'الطلبات',fields:[['number','رقم الطلب','text'],['date','التاريخ','date'],['farmer','اسم الفلاح','text'],['season','الموسم','text'],['status','الحالة','select:في الانتظار,جزئي,مكتمل'],['notes','ملاحظات','text']]},order_lines:{title:'تفاصيل الطلبات',fields:[['order_number','رقم الطلب','text'],['date','تاريخ الطلب','date'],['farmer','الفلاح','text'],['product_code','كود المنتج','text'],['product','المنتج','text'],['product_type','الصنف / النوع','text'],['quantity','الكمية المطلوبة','number'],['unit_price','ثمن بيع الوحدة','number'],['line_total','الإجمالي','number'],['unit','الوحدة','text'],['source','المصدر','text'],['reference','المرجع (اختياري)','text'],['notes','ملاحظات','text']]},distributions:{title:'التوزيعات',fields:[['date','تاريخ التوزيع','date'],['order_number','رقم الطلب','text'],['farmer','الفلاح','text'],['product_code','كود المنتج','text'],['product','المنتج','text'],['product_type','الصنف / النوع','text'],['quantity','الكمية الموزعة','number'],['unit','الوحدة','text'],['source','المصدر','text'],['reference','المرجع (اختياري)','text'],['notes','ملاحظات','text']]},entries:{title:'الدخول إلى المخزن',fields:[['date','التاريخ','date'],['product_code','كود المنتج','text'],['product','المنتج','text'],['product_type','الصنف / النوع','text'],['quantity','الكمية الداخلة','number'],['unit','الوحدة','text'],['source','المصدر','text'],['reference','المرجع','text'],['notes','ملاحظات','text']]},exits:{title:'التحويلات بين المخازن',fields:[['date','التاريخ','date'],['product_code','كود المنتج','text'],['product','المنتج','text'],['product_type','الصنف / النوع','text'],['quantity','الكمية الخارجة','number'],['unit','الوحدة','text'],['destination','المخزن المستقبِل','text'],['source','المصدر','text'],['reference','المرجع','text'],['notes','ملاحظات','text']]},field_visits:{title:'المتابعة الفلاحية',fields:[['date','تاريخ الزيارة','date'],['farmer','اسم الفلاح','select:__FARMERS__'],['plot_code','اسم القطعة (اختياري)','text'],['stage','مرحلة نمو المحصول','select:تحضير الأرض,الزرع,الإنبات,النمو,التفريع,الإزهار,الإثمار,النضج,الحصاد'],['irrigation','حالة السقي','select:جيد,متوسط,ضعيف,لا يحتاج حالياً'],['plant_status','حالة النبات','select:جيد,متوسط,سيء'],['weather','حالة الطقس','select:بارد,برودة شديدة,حار,معتدل,رياح رملية,حرارة شديدة,شتاء'],['pests','الآفات أو الأمراض','text'],['treatment','نوعية المعالجة / الدواء','text'],['treatment_dose_per_ha','جرعة المعالجة في الهكتار','number'],['treatment_dose_unit','وحدة الجرعة','select:كغ,غ,لتر,مل,ملغ,قنطار,كيس,وحدة أخرى'],['recommendations','التوصيات والإجراءات المقترحة','text'],['production','الإنتاج الإجمالي المحصود','number'],['production_unit','وحدة الإنتاج الإجمالي','select:كغ,قنطار,طن'],['yield','الإنتاجية','number'],['yield_unit','وحدة الإنتاجية','select:كغ/هكتار,قنطار/هكتار,طن/هكتار'],['problems','المشاكل والملاحظات','text'],['next_date','موعد الزيارة القادمة','date']]}};
-const keys=[...Object.keys(defs),'fertilizer_programs','pv_records','admin_forms'],names=[['dashboard','لوحة التحكم'],['alerts','التنبيهات'],['weather_alerts','تنبيهات الطقس GPS'],['farmers','الفلاحون'],['farmer_files','ملفات الفلاحين'],['products','المنتجات والمخزون'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['engineer_space','فضاء المهندس'],['tracking','متابعة الطلبات'],['farmer_search','🔎 البحث عن فلاح'],['backup','حفظ واسترجاع البيانات'],['settings','الإعدادات'],['admin_forms','النماذج الإدارية'],['team_users','المستخدمون والصلاحيات'],['tasks','المهام والأرشيف'],['audit_logs','سجل العمليات']];let active='dashboard',activeProductGalleryId=null,activeFarmerCardId=null,activeProductCardId=null,activeOrderFarmerKey=null;const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=n=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const farmCache={},productImagesCache=[];let cloudReady=false,activeUser=null,unsubscribeCloud=[];
+const keys=[...Object.keys(defs),'fertilizer_programs','pv_records','admin_forms'],names=[['dashboard','الرئيسية'],['alerts','التنبيهات'],['weather_alerts','تنبيهات الطقس GPS'],['farmers','الفلاحون'],['land_plots','سجل القطع الأرضية'],['farmer_files','ملفات الفلاحين'],['field_visits','المتابعة الفلاحية'],['products','المنتجات والمخزون'],['orders','الطلبيات'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['engineer_space','فضاء المهندس'],['tracking','متابعة الطلبات'],['farmer_search','🔎 البحث عن فلاح'],['backup','حفظ واسترجاع البيانات'],['settings','الإعدادات'],['admin_forms','النماذج الإدارية'],['team_users','المستخدمون والصلاحيات'],['tasks','المهام والأرشيف'],['audit_logs','سجل العمليات']];let active='dashboard',activeProductGalleryId=null,activeFarmerCardId=null,activeProductCardId=null,activeOrderFarmerKey=null;const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=n=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const farmCache={},productImagesCache=[];let cloudReady=false,activeUser=null,unsubscribeCloud=[];
 // حالة صور الزيارة مشتركة بوضوح مع معالجات النموذج لتفادي ReferenceError عند الحفظ.
 let visitSelectedFiles=[],visitDiagnosisResult=null;function productImageMarkup(productCode,productName,small=true){const product=get('products').find(p=>(productCode&&String(p.code||'')===String(productCode))||(productName&&String(p.name||'').trim().toLowerCase()===String(productName).trim().toLowerCase()));if(!product)return '';const im=productImagesCache.find(x=>x.productId===product.id);return im?`<img src="${im.dataUrl}" alt="${esc(product.name||'صورة المنتج')}" loading="lazy" style="width:${small?34:52}px;height:${small?34:52}px;object-fit:contain;vertical-align:middle;border-radius:6px;margin-inline-end:6px;background:#f5f8f5">`:''}function cacheLocal(k,a){try{const key=activeUser&&companyUid?'farm_'+companyUid+'_'+(activeSeasonLegacy?'legacy':activeSeasonId)+'_'+k:'farm_'+k;localStorage.setItem(key,JSON.stringify(a))}catch(e){console.warn('تعذر حفظ نسخة محلية',k,e)}}function get(k){return Array.isArray(farmCache[k])?farmCache[k]:[]}function auditRef(){return window.firebaseDb&&companyUid?window.firebaseDb.collection('users').doc(companyUid).collection('audit_logs'):null;}
 function savePendingSync(k,next,previous=[]){
@@ -557,11 +686,7 @@ function savePendingSync(k,next,previous=[]){
   const key='farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy');
   const q=JSON.parse(localStorage.getItem(key)||'{}'),existing=q[k]||{};
   const before=new Map(previous.map(x=>[String(x.id),x])),after=new Map(next.map(x=>[String(x.id),x]));
- if(activeUser&&currentRole!=='admin'){
-  const needs={create:next.some(row=>!before.has(String(row.id))),update:next.some(row=>{const old=before.get(String(row.id));return old&&JSON.stringify(old)!==JSON.stringify(row);}),delete:previous.some(row=>!after.has(String(row.id))&&(!protectedCollection||explicitDeleteIds.has(String(row.id))))};
-  const denied=Object.keys(needs).filter(action=>needs[action]&&!canDoAction(k,action));
-  if(denied.length){setSyncState('لا تملك صلاحية '+denied.map(x=>({create:'الإضافة',update:'التعديل',delete:'الحذف'}[x])).join(' و')+' في هذا القسم',false);return Promise.resolve(false);}
- }
+ // التحقق من صلاحيات الإضافة/التعديل/الحذف يتم في put() قبل استدعاء هذه الدالة.
 
   const ops=new Map((Array.isArray(existing.ops)?existing.ops:[]).map(op=>[String(op.id),op]));
   const stamp=Date.now()*1000+Math.floor(Math.random()*1000);
@@ -687,19 +812,29 @@ function storedImageMarkup(value){
  return valid.length?`<div style="display:flex;gap:7px;flex-wrap:wrap">${valid.map(x=>`<a href="${x.dataUrl}" target="_blank" rel="noopener" title="${esc(x.name||'صورة محفوظة')}"><img src="${x.dataUrl}" alt="${esc(x.name||'صورة محفوظة')}" loading="lazy" style="width:76px;height:64px;object-fit:cover;border:1px solid #cbd8cf;border-radius:7px"></a></div>`).join('')}</div>`:'';
 }
 function id(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7)}
+const PERMISSION_SECTION_KEYS=['dashboard','farmers','land_plots','farmer_files','field_visits','engineer_space','tracking','farmer_search','fertilizer_program','fertilizer_archive','pv_archive','products','orders','order_lines','entries','exits','distributions','admin_forms'];
 function canSee(k){
  if(currentRole==='admin')return true;
- if(k==='weather_alerts')return ['field'].includes(currentRole);
+ if(k==='weather_alerts')return currentRole==='field'||(!!activeUser&&currentRole!=='blocked'&&(canSee('field_visits')||canSee('land_plots')));
  if(k==='audit_logs'||k==='team_users'||k==='settings'||k==='backup')return false;
- if(k==='tasks')return !!activeUser&&currentRole!=='blocked';
+ if(k==='tasks'||k==='worker_home')return !!activeUser&&currentRole!=='blocked';
  if(k==='product_gallery'||k==='product_card')return canSee('products');
  if(k==='farmer_card')return canSee('farmers');
  if(k==='records'||k==='alerts')return !!activeUser&&currentRole!=='blocked'&&(Object.keys(currentAccess||{}).some(key=>currentAccess[key]?.read===true)||currentPermissions.length>0);
  const collection=permissionCollectionKey(k);
  const access=currentAccess&&currentAccess[collection];
- if(access&&typeof access==='object')return access.read===true;
- // توافق مؤقت مع العضويات القديمة التي لم تُحفظ لها خريطة access بعد.
- return window.FARM_RBAC?window.FARM_RBAC.can(k,currentRole,currentPermissions):(currentPermissions.includes('all')||currentPermissions.includes(k));
+ if(access&&typeof access==='object'){
+  if(access.read!==true)return false;
+  // الحسابات الجديدة تحفظ الأقسام المختارة صراحةً. لا نكشف قسماً شقيقاً يشارك المجموعة البيانية نفسها
+  // (مثال: منح «متابعة الطلبات» لا يجب أن يكشف «الطلبيات»).
+  const explicit=Array.isArray(currentPermissions)?currentPermissions.filter(p=>p&&p!=='all'):[];
+  if(explicit.length&&!currentPermissions.includes('all')&&PERMISSION_SECTION_KEYS.includes(k))return explicit.includes(k);
+  return true;
+ }
+ // Old membership documents may still contain UI aliases in permissions[].
+ const legacyAliases={engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders'};
+ const legacyCollection=legacyAliases[k]||k;
+ return currentPermissions.includes('all')||currentPermissions.includes(k)||currentPermissions.includes(legacyCollection)||!!(window.FARM_RBAC&&window.FARM_RBAC.can(k,currentRole,currentPermissions));
 }
 function applySavedNavColors(){let saved={};try{saved=JSON.parse(localStorage.getItem('farm_nav_custom_colors')||'{}')}catch{};document.querySelectorAll('#nav .nav[data-k]').forEach(b=>{const c=saved[b.dataset.k];if(c&&/^#[0-9a-f]{6}$/i.test(c)){b.style.backgroundColor=c;b.style.borderColor=c;b.style.color=(parseInt(c.slice(1,3),16)*.299+parseInt(c.slice(3,5),16)*.587+parseInt(c.slice(5,7),16)*.114)>155?'#26352d':'#ffffff';}else{b.style.backgroundColor='';b.style.borderColor='';b.style.color='';}})}
 function nav(){const icons={dashboard:'📊',records:'🗂️',alerts:'🔔',weather_alerts:'🌦️',land_plots:'🗺️',farmers:'👨‍🌾',farmer_files:'📁',products:'📦',orders:'🧾',order_lines:'📋',distributions:'🚚',entries:'📥',exits:'🔁',field_visits:'🌱',tracking:'📈',farmer_search:'🔎',backup:'💾',engineer_space:'🧑‍🌾',settings:'⚙️',team_users:'👥',admin_forms:'📝',tasks:'📌',audit_logs:'🧾'};const navEl=$('nav');/* تبقى المجموعات والأقسام ظاهرة أثناء فتح أي قسم؛ المحتوى يعرض أسفلها في #view. */navEl.style.display='';navEl.innerHTML=names.filter(([k])=>canSee(k)&&(k!=='team_users'||currentRole==='admin')).map(([k,t])=>`<button class="nav ${active===k||(active==='product_gallery'&&k==='products')?'active':''}" data-k="${k}">${icons[k]||'📌'} ${t}</button>`).join('');navEl.querySelectorAll('button').forEach(b=>b.onclick=()=>{active=b.dataset.k;render()});applySavedNavColors()}
@@ -710,7 +845,7 @@ async function auditLogsView(){
  $('view').innerHTML='<div class="panel"><h2>🧾 سجل العمليات</h2><p class="hint">سجل غير قابل للتعديل أو الحذف، يعرض آخر 200 عملية إضافة أو تعديل أو حذف.</p><div id="auditLogsContent" class="hint">جارٍ تحميل سجل العمليات...</div></div>';
  try{const snap=await window.firebaseDb.collection('users').doc(companyUid).collection('audit_logs').orderBy('at','desc').limit(200).get();const rows=snap.docs.map(d=>d.data()||{});const actionLabel={create:'إضافة',update:'تعديل',delete:'حذف'};const collectionLabel={farmers:'الفلاحون',land_plots:'القطع الأرضية',farmer_files:'ملفات الفلاحين',products:'المنتجات والمخزون',orders:'الطلبيات',order_lines:'تفاصيل الطلبيات',distributions:'التوزيعات',entries:'دخول المخزن',exits:'التحويلات',field_visits:'المتابعة الفلاحية',fertilizer_programs:'برامج التسميد',pv_records:'محاضر PV'};$('auditLogsContent').innerHTML=`<div class="tablewrap"><table><thead><tr><th>التاريخ والوقت</th><th>العملية</th><th>القسم</th><th>السجل</th><th>المستخدم</th><th>الدور</th></tr></thead><tbody>${rows.map(x=>`<tr><td>${esc(x.at||'—')}</td><td>${esc(actionLabel[x.action]||x.action||'—')}</td><td>${esc(collectionLabel[x.collection]||x.collection||'—')}</td><td>${esc(x.summary?.name||x.summary?.order_number||x.recordId||'—')}</td><td>${esc(x.actorEmail||x.actorUid||'—')}</td><td>${esc(x.actorRole||'—')}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">لا توجد عمليات مسجلة بعد.</td></tr>'}</tbody></table></div>`;}catch(e){console.error('Audit log read',e);$('auditLogsContent').textContent='تعذر تحميل السجل. تحقق من نشر قواعد Firestore الجديدة وأن الحساب هو حساب مدير الشركة.';}
 }
-function render(){if(!canSee(active)||(active==='team_users'&&currentRole!=='admin')){const firstAllowed=names.find(([k])=>canSee(k)&&(k!=='team_users'||currentRole==='admin'));active=firstAllowed?firstAllowed[0]:'dashboard';}nav();if(active==='central_admin')centralAdminView();else if(active==='team_users')teamUsersView();else if(active==='tasks')tasksView();else if(active==='audit_logs')auditLogsView();else if(active==='products'&&currentRole==='field')fieldStockView();else if(active==='records')recordsView();else if(active==='alerts')addAlerts();else if(active==='weather_alerts')weatherAlertsView();else if(active==='product_gallery')productGallery(activeProductGalleryId);else if(active==='dashboard')dashboard();else if(active==='admin_forms')adminFormsView();else if(active==='farmer_card')farmerCardView(activeFarmerCardId);else if(active==='product_card')productCardView(activeProductCardId);else if(active==='tracking')tracking();else if(active==='farmer_search')farmerSearch();else if(active==='backup')backup();else if(active==='engineer_space')engineerSpace();else if(active==='fertilizer_program')fertilizerProgram();else if(active==='fertilizer_archive')fertilizerArchive();else if(active==='pv_archive')pvArchive();else if(active==='settings')settingsView();else if(active==='field_visits')editor(active);else editor(active);const sectionNames={...Object.fromEntries(names),...Object.fromEntries(Object.entries(defs).map(([k,v])=>[k,v.title])),weather_alerts:'تنبيهات الطقس حسب GPS',product_gallery:'معرض صور المنتجات',fertilizer_program:'برنامج التسميد',fertilizer_archive:'أرشيف برنامج التسميد',pv_archive:'أرشيف محاضر PV',admin_forms:'النماذج الإدارية'};const title=active==='dashboard'?'لوحة التحكم':(sectionNames[active]||active);applyActiveSectionColor(active);$('view').insertAdjacentHTML('afterbegin',`<div class="section-heading"><h1>${esc(title)}</h1></div>`);setTimeout(reapplySavedLanguage,120);if(active!=='dashboard'){$('view').insertAdjacentHTML('afterbegin',`<div class="toolbar" style="justify-content:flex-start;margin-bottom:12px"><button type="button" class="btn light" id="backToDashboard">${active==='records'?'↩ رجوع':'↩ العودة إلى لوحة التحكم'}</button></div>`);$('backToDashboard').onclick=()=>{active='dashboard';render();}}}
+function render(){if(!canSee(active)||(active==='team_users'&&currentRole!=='admin')){active=(typeof window.farmDefaultSection==='function'&&window.farmDefaultSection())||'dashboard';}nav();if(active==='central_admin')centralAdminView();else if(active==='team_users')teamUsersView();else if(active==='tasks')tasksView();else if(active==='audit_logs')auditLogsView();else if(active==='products'&&currentRole==='field')fieldStockView();else if(active==='records')recordsView();else if(active==='alerts')addAlerts();else if(active==='weather_alerts')weatherAlertsView();else if(active==='product_gallery')productGallery(activeProductGalleryId);else if(active==='worker_home')workerHomeView();else if(active==='dashboard')dashboard();else if(active==='admin_forms')adminFormsView();else if(active==='farmer_card')farmerCardView(activeFarmerCardId);else if(active==='product_card')productCardView(activeProductCardId);else if(active==='tracking')tracking();else if(active==='farmer_search')farmerSearch();else if(active==='backup')backup();else if(active==='engineer_space')engineerSpace();else if(active==='fertilizer_program')fertilizerProgram();else if(active==='fertilizer_archive')fertilizerArchive();else if(active==='pv_archive')pvArchive();else if(active==='settings')settingsView();else if(active==='field_visits')editor(active);else editor(active);const sectionNames={...Object.fromEntries(names),...Object.fromEntries(Object.entries(defs).map(([k,v])=>[k,v.title])),weather_alerts:'تنبيهات الطقس حسب GPS',worker_home:'الرئيسية',product_gallery:'معرض صور المنتجات',fertilizer_program:'برنامج التسميد',fertilizer_archive:'أرشيف برنامج التسميد',pv_archive:'أرشيف محاضر PV',admin_forms:'النماذج الإدارية'};const title=(active==='dashboard'||active==='worker_home')?'الرئيسية':(sectionNames[active]||active);applyActiveSectionColor(active);$('view').insertAdjacentHTML('afterbegin',`<div class="section-heading"><h1>${esc(title)}</h1></div>`);setTimeout(reapplySavedLanguage,120);if(active!=='dashboard'&&active!=='worker_home'){const homeKey=canSee('dashboard')?'dashboard':'worker_home';$('view').insertAdjacentHTML('afterbegin',`<div class="toolbar" style="justify-content:flex-start;margin-bottom:12px"><button type="button" class="btn light" id="backToDashboard">${active==='records'?'↩ رجوع':(homeKey==='dashboard'?'↩ العودة إلى لوحة التحكم':'↩ العودة إلى الرئيسية')}</button></div>`);$('backToDashboard').onclick=()=>{active=homeKey;window.farmGroup=null;render();}}}
 
 function adminFormsView(){
  const templates={
@@ -820,12 +955,14 @@ function adminFormsView(){
 let isCentralAdministrator = false;
 async function checkCentralAdministrator(){
   const bar=document.querySelector('.syncbar'); if(!bar)return;
+  if(window.__branchViewError){const m=window.__branchViewError;window.__branchViewError=null;setTimeout(()=>alert(m),600);}
   let b=document.getElementById('centralAdminBtn');
   let isBranch=false;
   if(currentRole==='admin'){try{const p=await window.firebaseDb.collection('users').doc(activeUser.uid).get();isBranch=!!p.data()?.branchId;}catch(e){console.warn(e);}b=document.getElementById('centralAdminBtn');}
   if(currentRole==='admin'&&companyUid===activeUser.uid&&!isBranch){
     if(!b){b=document.createElement('button');b.id='centralAdminBtn';b.className='btn';b.textContent='🏢 الفروع / الإدارة المركزية';bar.insertBefore(b,bar.firstChild);}
     b.onclick=()=>{active='central_admin';render();};
+    try{if(sessionStorage.getItem(BRANCH_VIEW_BACK_KEY)==='1'){sessionStorage.removeItem(BRANCH_VIEW_BACK_KEY);active='central_admin';render();}}catch(e){}
   }else if(b){b.remove();}
   try{
     const result=await centralAdminApi('/central/status');
@@ -894,7 +1031,13 @@ async function centralAdminView(){
     try{
       const result=await centralAdminApi('/branches/list');
       const rows=result.branches||[];
-      $('branchesList').innerHTML=`<div class="tablewrap"><table><thead><tr><th>الفرع</th><th>المعرّف</th><th>UID المدير</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>${rows.map(b=>`<tr><td>${esc(b.name||'—')}</td><td>${esc(b.id)}</td><td><code>${esc(b.managerUid||'—')}</code></td><td>${b.status==='active'?'نشط':'موقوف'}</td><td><button class="btn ${b.status==='active'?'red':'light'}" data-branch="${esc(b.id)}" data-status="${b.status==='active'?'suspended':'active'}">${b.status==='active'?'إيقاف':'تفعيل'}</button></td></tr>`).join('')||'<tr><td colspan="5">لا توجد فروع بعد.</td></tr>'}</tbody></table></div>`;
+      $('branchesList').innerHTML=`<div class="tablewrap"><table><thead><tr><th>الفرع</th><th>المعرّف</th><th>UID المدير</th><th>الحالة</th><th>الإجراء</th></tr></thead><tbody>${rows.map(b=>`<tr><td><button type="button" class="btn light" data-enter-branch="${esc(b.id)}" title="فتح أقسام هذا الفرع">🏢 ${esc(b.name||b.id)}</button></td><td>${esc(b.id)}</td><td><code>${esc(b.managerUid||'—')}</code></td><td>${b.status==='active'?'نشط':'موقوف'}</td><td><button class="btn ${b.status==='active'?'red':'light'}" data-branch="${esc(b.id)}" data-status="${b.status==='active'?'suspended':'active'}">${b.status==='active'?'إيقاف':'تفعيل'}</button></td></tr>`).join('')||'<tr><td colspan="5">لا توجد فروع بعد.</td></tr>'}</tbody></table></div>`;
+      $('branchesList').querySelectorAll('[data-enter-branch]').forEach(btn=>btn.onclick=()=>{
+        const b=rows.find(x=>x.id===btn.dataset.enterBranch);if(!b)return;
+        if(!b.managerUid){alert('لا يوجد حساب مدير مرتبط بهذا الفرع.');return;}
+        if(b.status!=='active'){alert('هذا الفرع موقوف. فعّله أولاً ثم افتح أقسامه.');return;}
+        enterBranchView(b);
+      });
       $('branchesList').querySelectorAll('[data-branch]').forEach(btn=>btn.onclick=async()=>{if(!confirm('تأكيد تغيير حالة الفرع؟'))return;try{await centralAdminApi('/branches/status',{branchId:btn.dataset.branch,status:btn.dataset.status});await refresh();}catch(e){alert('تعذر تغيير الحالة: '+(e.message||e));}});
     }catch(e){$('branchesList').textContent='تعذر تحميل الفروع: '+(e.message||e);}
   };
@@ -913,10 +1056,10 @@ async function centralAdminView(){
 
 async function teamUsersView(){
  const modules=[
-  ['dashboard','لوحة التحكم','عام'],['farmers','الفلاحون','الفلاحون والأراضي'],['land_plots','سجل القطع الأرضية','الفلاحون والأراضي'],['farmer_files','ملفات الفلاحين','الفلاحون والأراضي'],
+  ['dashboard','الرئيسية','الرئيسية'],['farmers','الفلاحون','الفلاحون والأراضي'],['land_plots','سجل القطع الأرضية','الفلاحون والأراضي'],['farmer_files','ملفات الفلاحين','الفلاحون والأراضي'],
   ['field_visits','المتابعة الفلاحية','المتابعة'],['engineer_space','فضاء المهندس','المتابعة'],['tracking','متابعة الطلبات','المتابعة'],['farmer_search','البحث عن فلاح','المتابعة'],['fertilizer_program','برنامج التسميد','المتابعة'],['fertilizer_archive','أرشيف برامج التسميد','المتابعة'],['pv_archive','أرشيف محاضر PV','المتابعة'],
   ['products','المنتجات والمخزون','المخزن والطلبيات'],['orders','الطلبيات','المخزن والطلبيات'],['order_lines','تفاصيل الطلبيات','المخزن والطلبيات'],['entries','دخول المخزن','المخزن والطلبيات'],['exits','التحويلات','المخزن والطلبيات'],['distributions','التوزيعات','المخزن والطلبيات'],
-  ['backup','النسخ الاحتياطي','الإدارة'],['settings','الإعدادات','الإدارة'],['admin_forms','النماذج الإدارية','الإدارة']
+  ['admin_forms','النماذج الإدارية','الإدارة']
  ];
  const db=window.firebaseDb,owner=companyUid||activeUser.uid,dir=db.collection('team_directory'),membersRef=db.collection('users').doc(owner).collection('team_users');
  const collectionMap={engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders',orders:'orders'};
@@ -930,7 +1073,7 @@ async function teamUsersView(){
  <h3>المجموعات والأقسام</h3><p class="hint">تُحدد المجموعة الأساسية تلقائياً حسب المنصب. يمكنك إضافة أقسام أخرى للعامل دون تغيير منصبه.</p><div id="permissionGroups"></div><div class="toolbar"><button class="btn" type="submit" id="teamSubmit">إنشاء حساب العامل</button><button class="btn light" type="button" id="teamCancel" style="display:none">إلغاء التعديل</button></div><p id="teamMsg" class="hint" aria-live="polite"></p></form></div>
  <div class="panel"><h2>حسابات العمال</h2><p class="hint">يمكنك إعادة تهيئة قائمة العمال القديمة مع الاحتفاظ بحساب مدير الفرع وحساب المدير المركزي وبيانات العمل.</p><div class="toolbar"><button class="btn red" type="button" id="cleanupOldWorkers">إزالة عضويات العمال والمناصب القديمة</button></div><div id="teamList" class="tablewrap">جارٍ تحميل الحسابات...</div><p class="hint">هذه العملية تزيل عضويات العامل ودليل صلاحياته والمناصب المخصصة القديمة من Firestore، لكنها لا تحذف هوية Firebase Authentication نفسها؛ ذلك يتطلب صلاحية إدارية مخصصة على مشروع Firebase.</p></div>`;
  const groupEl=$('permissionGroups');
- const groupNames=['عام','الفلاحون والأراضي','المتابعة','المخزن والطلبيات','الإدارة'];
+ const groupNames=['الرئيسية','الفلاحون والأراضي','المتابعة','المخزن والطلبيات','الإدارة'];
  groupEl.innerHTML=`<style>
  #permissionGroups .perm-group{border:1px solid #d9e5dc;border-radius:14px;margin:12px 0;background:#fff;overflow:hidden}
  #permissionGroups .perm-group-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 14px;background:#edf5ef;border-bottom:1px solid #d9e5dc}
@@ -947,23 +1090,34 @@ async function teamUsersView(){
  </style>`+groupNames.map((group,gi)=>{const rows=modules.filter(m=>m[2]===group);return `<section class="perm-group" data-perm-group="${gi}"><div class="perm-group-head"><h3>${['⚙️','👨‍🌾','🌱','📦','🛠️'][gi]} ${group}</h3><label class="group-toggle"><input type="checkbox" data-group-toggle="${gi}"><span>تفعيل المجموعة كاملة</span></label></div><div class="perm-grid">${rows.map(([k,label])=>`<article class="perm-card" data-perm-row="${k}"><label class="perm-card-top"><input type="checkbox" data-section="${k}"><span>${label}</span></label><div class="perm-actions">${Object.keys(actionLabels).map(action=>`<label><input type="checkbox" data-action="${action}" data-for="${k}" disabled><span>${actionLabels[action]}</span></label>`).join('')}</div></article>`).join('')}</div></section>`}).join('');
  groupEl.querySelectorAll('[data-group-toggle]').forEach(toggle=>toggle.onchange=()=>{const group=toggle.closest('[data-perm-group]');group.querySelectorAll('[data-section]').forEach(section=>{section.checked=toggle.checked;const card=section.closest('.perm-card');card.querySelectorAll('[data-action]').forEach(box=>{box.disabled=!toggle.checked;box.checked=toggle.checked;});});});
  const setRow=(key,on,access)=>{const section=groupEl.querySelector(`[data-section="${key}"]`);if(!section)return;section.checked=!!on;Object.keys(actionLabels).forEach(a=>{const box=groupEl.querySelector(`[data-action="${a}"][data-for="${key}"]`);box.checked=!!on&&!!(access||defaultAccess())[a];box.disabled=!on;});};
- const selectedSections=()=>modules.filter(([k])=>groupEl.querySelector(`[data-section="${k}"]`)?.checked).map(([k])=>k);
- const readAccess=()=>{const access={};for(const [k] of modules){if(!groupEl.querySelector(`[data-section="${k}"]`)?.checked)continue;const collection=collectionMap[k]||k;const item={};Object.keys(actionLabels).forEach(a=>item[a]=!!groupEl.querySelector(`[data-action="${a}"][data-for="${k}"]`)?.checked);const old=access[collection]||{};access[collection]={read:!!(old.read||item.read),create:!!(old.create||item.create),update:!!(old.update||item.update),delete:!!(old.delete||item.delete)};}return access;};
+ const selectedSections=()=>modules.filter(([k])=>groupEl.querySelector(`[data-section="${k}"]`)?.checked&&groupEl.querySelector(`[data-action="read"][data-for="${k}"]`)?.checked).map(([k])=>k);
+ const readAccess=()=>{const access={};for(const [k] of modules){if(!groupEl.querySelector(`[data-section="${k}"]`)?.checked||!groupEl.querySelector(`[data-action="read"][data-for="${k}"]`)?.checked)continue;const collection=collectionMap[k]||k;const item={};Object.keys(actionLabels).forEach(a=>item[a]=!!groupEl.querySelector(`[data-action="${a}"][data-for="${k}"]`)?.checked);const old=access[collection]||{};access[collection]={read:!!(old.read||item.read),create:!!(old.create||item.create),update:!!(old.update||item.update),delete:!!(old.delete||item.delete)};}return access;};
  const applyRoleDefaults=(force=false)=>{const role=$('teamRole').value,defaults=new Set(roleDefaults[role]||[]);for(const [k] of modules){const current=groupEl.querySelector(`[data-section="${k}"]`)?.checked;const on=defaults.has(k)||(!force&&current);setRow(k,on,defaultAccess());}};
  groupEl.querySelectorAll('[data-section]').forEach(box=>box.onchange=()=>{const card=box.closest('.perm-card');Object.keys(actionLabels).forEach(a=>{const el=card.querySelector(`[data-action="${a}"]`);el.disabled=!box.checked;if(!box.checked)el.checked=false;});if(box.checked)Object.keys(actionLabels).forEach(a=>card.querySelector(`[data-action="${a}"]`).checked=true);const group=box.closest('[data-perm-group]'),toggle=group.querySelector('[data-group-toggle]');const all=[...group.querySelectorAll('[data-section]')];toggle.checked=all.length>0&&all.every(x=>x.checked);toggle.indeterminate=all.some(x=>x.checked)&&!toggle.checked;});
  $('teamRole').onchange=()=>{if(!editingUid)applyRoleDefaults(true);};
- function resetForm(){editingUid=null;$('teamForm').reset();$('teamPassword').required=true;$('passwordHint').textContent='(6 أحرف على الأقل)';$('teamSubmit').textContent='إنشاء حساب العامل';$('teamCancel').style.display='none';applyRoleDefaults(true);}
+ function resetForm(){editingUid=null;$('teamForm').reset();$('teamEmail').readOnly=false;$('teamPassword').required=true;$('passwordHint').textContent='(6 أحرف على الأقل)';$('teamSubmit').textContent='إنشاء حساب العامل';$('teamCancel').style.display='none';applyRoleDefaults(true);updateSummary();}
  $('teamCancel').onclick=resetForm;
- const list=async()=>{try{const snap=await membersRef.get();$('teamList').innerHTML=`<table><thead><tr><th>العامل</th><th>البريد</th><th>المنصب</th><th>الأقسام</th><th>إجراء</th></tr></thead><tbody>${snap.docs.map(d=>{const x=d.data()||{};return `<tr><td>${esc(x.name||'—')}</td><td>${esc(x.email||'—')}</td><td>${esc(roleLabels[x.role]||x.roleLabel||'—')}</td><td>${(x.permissions||[]).length}</td><td><button class="btn light" data-edit="${d.id}">تعديل</button> <button class="btn red" data-remove="${d.id}">إلغاء الحساب والصلاحية</button></td></tr>`}).join('')||'<tr><td colspan="5" class="empty">لا توجد حسابات عمال.</td></tr>'}</tbody></table>`;
- $('teamList').querySelectorAll('[data-edit]').forEach(btn=>btn.onclick=async()=>{const uid=btn.dataset.edit,snap=await membersRef.doc(uid).get();if(!snap.exists)return;const x=snap.data()||{};editingUid=uid;$('teamName').value=x.name||'';$('teamEmail').value=x.email||'';$('teamPassword').value='';$('teamPassword').required=false;$('passwordHint').textContent='(اتركه فارغاً؛ لا يمكن تغيير كلمة المرور من هنا)';$('teamRole').value=['field','files','warehouse','worker'].includes(x.role)?x.role:'worker';const access=x.access||{};const permissions=Array.isArray(x.permissions)?x.permissions:[];for(const [k] of modules){const c=collectionMap[k]||k,per=access[c]||access[k]||null;setRow(k,permissions.includes(k),per||defaultAccess());} $('teamSubmit').textContent='حفظ تعديلات العامل';$('teamCancel').style.display='inline-flex';$('teamForm').scrollIntoView({behavior:'smooth',block:'start'});});
+ const permCell=x=>{const perms=Array.isArray(x.permissions)?x.permissions:[],acc=x.access||{};return groupNames.map(g=>{const items=modules.filter(m=>m[2]===g&&perms.includes(m[0]));if(!items.length)return '';return `<div style="margin:3px 0"><b>${esc(g)}:</b> ${items.map(([k,l])=>{const a=acc[collectionMap[k]||k]||{};const letters=[a.read&&'ع',a.create&&'إ',a.update&&'ت',a.delete&&'ح'].filter(Boolean).join(' ');return `<span class="pl-chip ok" title="ع=عرض إ=إضافة ت=تعديل ح=حذف">${esc(l)} <small>${letters}</small></span>`;}).join(' ')}</div>`;}).join('')||'—';};
+ const list=async()=>{try{const snap=await membersRef.get();$('teamList').innerHTML=`<table><thead><tr><th>العامل</th><th>البريد</th><th>المنصب</th><th>المجموعات والأقسام <small>(ع عرض • إ إضافة • ت تعديل • ح حذف)</small></th><th>إجراء</th></tr></thead><tbody>${snap.docs.map(d=>{const x=d.data()||{};return `<tr><td>${esc(x.name||'—')}</td><td>${esc(x.email||'—')}</td><td>${esc(roleLabels[x.role]||x.roleLabel||'—')}</td><td>${permCell(x)}</td><td><button class="btn light" data-edit="${d.id}">تعديل</button> <button class="btn red" data-remove="${d.id}">إلغاء الحساب والصلاحية</button></td></tr>`}).join('')||'<tr><td colspan="5" class="empty">لا توجد حسابات عمال.</td></tr>'}</tbody></table>`;
+ $('teamList').querySelectorAll('[data-edit]').forEach(btn=>btn.onclick=async()=>{const uid=btn.dataset.edit,snap=await membersRef.doc(uid).get();if(!snap.exists)return;const x=snap.data()||{};editingUid=uid;$('teamName').value=x.name||'';$('teamEmail').value=x.email||'';$('teamEmail').readOnly=true;$('teamPassword').value='';$('teamPassword').required=false;$('passwordHint').textContent='(اتركه فارغاً؛ لا يمكن تغيير كلمة المرور من هنا)';$('teamRole').value=['field','files','warehouse','worker'].includes(x.role)?x.role:'worker';const access=x.access||{};const permissions=Array.isArray(x.permissions)?x.permissions:[];for(const [k] of modules){const c=collectionMap[k]||k,per=access[c]||access[k]||null;setRow(k,permissions.includes(k),per||defaultAccess());} updateSummary();$('teamSubmit').textContent='حفظ تعديلات العامل';$('teamCancel').style.display='inline-flex';$('teamForm').scrollIntoView({behavior:'smooth',block:'start'});});
  $('teamList').querySelectorAll('[data-remove]').forEach(btn=>btn.onclick=async()=>{if(!confirm('سيتم حذف عضوية العامل ودليل دخوله من هذا الفرع، ولن يتم حذف بيانات التطبيق. حذف حساب Firebase Authentication نفسه يحتاج إجراءً إدارياً منفصلاً. هل تريد المتابعة؟'))return;try{const ref=membersRef.doc(btn.dataset.remove),snap=await ref.get(),x=snap.data()||{};const batch=db.batch();batch.delete(ref);if(x.email)batch.delete(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));await batch.commit();await list();}catch(e){alert('تعذر إزالة العامل: '+e.message);}});
  }catch(e){$('teamList').textContent='تعذر تحميل العمال: '+e.message;}};
- $('cleanupOldWorkers').onclick=async()=>{if(!confirm('سيتم حذف جميع سجلات العمال من team_users ودليل دخولهم team_directory وحذف المناصب المخصصة القديمة من roles لهذا الفرع. لن تُحذف بيانات الفلاحين أو المخزون أو الطلبات، ولن يُحذف حساب مدير الفرع. هل تؤكد؟'))return;const btn=$('cleanupOldWorkers');btn.disabled=true;try{const [members,roles]=await Promise.all([membersRef.get(),db.collection('users').doc(owner).collection('roles').get()]);const batchItems=[];members.docs.forEach(d=>{const x=d.data()||{};batchItems.push(membersRef.doc(d.id));if(x.email)batchItems.push(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));});roles.docs.forEach(d=>batchItems.push(db.collection('users').doc(owner).collection('roles').doc(d.id)));for(let i=0;i<batchItems.length;i+=450){const batch=db.batch();batchItems.slice(i,i+450).forEach(ref=>batch.delete(ref));await batch.commit();}resetForm();await list();$('teamMsg').textContent='تمت إزالة عضويات العمال والمناصب القديمة من Firestore. حسابات Authentication القديمة لم تُحذف.';}catch(err){alert('تعذر إكمال التنظيف: '+err.message);}finally{btn.disabled=false;}};
+ $('cleanupOldWorkers').onclick=async()=>{if(!confirm('سيتم حذف عضويات العمال وصلاحياتهم من team_users وسجلات دخولهم المطابقة في team_directory لهذا الفرع فقط. لن تُحذف بيانات العمل أو حسابات المديرين أو إعدادات الأدوار العامة. هويات Firebase Authentication لا تُحذف بهذه العملية. هل تؤكد؟'))return;const btn=$('cleanupOldWorkers');btn.disabled=true;try{const members=await membersRef.get();const batchItems=[];members.docs.forEach(d=>{const x=d.data()||{};batchItems.push(membersRef.doc(d.id));if(x.email)batchItems.push(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));});for(let i=0;i<batchItems.length;i+=450){const batch=db.batch();batchItems.slice(i,i+450).forEach(ref=>batch.delete(ref));await batch.commit();}resetForm();await list();$('teamMsg').textContent='تمت إزالة عضويات العمال وصلاحياتهم وسجلات دخولهم المطابقة من Firestore. هويات Firebase Authentication لم تُحذف، وإعدادات الأدوار العامة بقيت كما هي.';}catch(err){alert('تعذر إكمال التنظيف: '+err.message);}finally{btn.disabled=false;}};
  $('teamForm').onsubmit=async e=>{e.preventDefault();const msg=$('teamMsg'),email=$('teamEmail').value.trim().toLowerCase(),name=$('teamName').value.trim(),password=$('teamPassword').value,role=$('teamRole').value,permissions=selectedSections(),access=readAccess();if(!permissions.length){msg.textContent='حدد مجموعة أو قسماً واحداً على الأقل.';return;}if(!Object.values(access).some(a=>a.read||a.create||a.update||a.delete)){msg.textContent='حدد صلاحية واحدة على الأقل.';return;}if(!editingUid&&!password){msg.textContent='أدخل كلمة مرور العامل.';return;}msg.textContent='جارٍ حفظ بيانات العامل...';$('teamSubmit').disabled=true;
  try{let uid=editingUid;if(!uid){let secondary=firebase.initializeApp(firebaseConfig,'teamCreator_'+Date.now());try{const cred=await secondary.auth().createUserWithEmailAndPassword(email,password);uid=cred.user.uid;await secondary.auth().signOut();}finally{await secondary.delete();}}
- const roleLabel=roleLabels[role],payload={uid,name,email,role,roleLabel,permissions,access,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};const batch=db.batch();batch.set(membersRef.doc(uid),payload,{merge:true});batch.set(dir.doc(encodeURIComponent(email)),{...payload,ownerUid:owner,active:true},{merge:true});await batch.commit();msg.textContent=editingUid?'تم تحديث بيانات وصلاحيات العامل.':'تم إنشاء حساب العامل وربطه بالصلاحيات المحددة.';resetForm();await list();
+ const roleLabel=roleLabels[role],payload={uid,name,email,role,roleLabel,permissions,access,...(editingUid?{}:{createdAt:new Date().toISOString()}),updatedAt:new Date().toISOString()};const batch=db.batch();batch.set(membersRef.doc(uid),payload,{merge:true});batch.set(dir.doc(encodeURIComponent(email)),{...payload,ownerUid:owner,active:true},{merge:true});await batch.commit();msg.textContent=editingUid?'تم تحديث بيانات وصلاحيات العامل.':'تم إنشاء حساب العامل وربطه بالصلاحيات المحددة.';resetForm();await list();
  }catch(err){msg.textContent='تعذر حفظ العامل: '+authError(err)+' — تحقق من قواعد Firestore واتصال Firebase.';}finally{$('teamSubmit').disabled=false;}};
- applyRoleDefaults(true);await list();
+ // ===== تحسينات: «عرض فقط»، اعتماد الإضافة/التعديل/الحذف على العرض، وملخص مباشر لما سيراه العامل =====
+ groupEl.insertAdjacentHTML('afterend','<div id="permSummary" class="panel" style="background:#f4faf6;border-color:#b9d8c4" aria-live="polite"></div>');
+ const updateSummary=()=>{const sel=selectedSections(),box=$('permSummary');if(!box)return;if(!sel.length){box.innerHTML='<b>ماذا سيرى العامل؟</b> لم تُحدد أي قسم بعد.';return;}
+  const parts=groupNames.map(g=>{const items=modules.filter(m=>m[2]===g&&sel.includes(m[0]));return items.length?`<div style="margin:4px 0"><b>${esc(g)}:</b> ${items.map(([k,l])=>{const a=['read','create','update','delete'].filter(x=>groupEl.querySelector(`[data-action="${x}"][data-for="${k}"]`)?.checked).map(x=>actionLabels[x]).join('، ');return `<span class="pl-chip ok" title="${esc(a)}">${esc(l)} <small>${esc(a)}</small></span>`;}).join(' ')}</div>`:'';}).join('');
+  const gCount=groupNames.filter(g=>modules.some(m=>m[2]===g&&sel.includes(m[0]))).length;
+  box.innerHTML=`<b>ماذا سيرى العامل؟</b> ${window.arCount(gCount,['مجموعة واحدة','مجموعتان','مجموعات','مجموعة'])} و${window.arCount(sel.length,['قسم واحد','قسمان','أقسام','قسماً'])} فقط:${parts}`;};
+ groupEl.querySelectorAll('.perm-card').forEach(card=>{const quick=document.createElement('button');quick.type='button';quick.className='btn light';quick.style.cssText='margin-top:8px;padding:3px 10px;font-size:12px';quick.textContent='👁 عرض فقط';quick.title='السماح بالاطلاع دون إضافة أو تعديل أو حذف';
+  quick.onclick=()=>{const sec=card.querySelector('[data-section]');if(!sec.checked){sec.checked=true;sec.dispatchEvent(new Event('change',{bubbles:true}));}card.querySelectorAll('[data-action]').forEach(b=>{b.disabled=false;b.checked=b.dataset.action==='read';});updateSummary();};card.appendChild(quick);});
+ groupEl.addEventListener('change',e=>{const t=e.target;if(t&&t.matches&&t.matches('[data-action]')){const card=t.closest('.perm-card'),read=card.querySelector('[data-action="read"]');if(t.dataset.action!=='read'&&t.checked)read.checked=true;if(t.dataset.action==='read'&&!t.checked)card.querySelectorAll('[data-action]').forEach(b=>{b.checked=false;});}updateSummary();});
+ $('teamRole').addEventListener('change',()=>setTimeout(updateSummary,0));
+ applyRoleDefaults(true);updateSummary();await list();
 }
 
 async function tasksView(){
@@ -1189,7 +1343,7 @@ async function persistDistributionChanges(upserts=[],deleteIds=[]){
 }
 
 function orderForNumber(number){const old=get('orders').find(o=>String(o.number||'').trim()===String(number||'').trim());if(old)return old;const lines=get('order_lines').filter(x=>String(x.order_number||'').trim()===String(number||'').trim());if(!lines.length)return null;return {number:String(number||'').trim(),date:lines[0].date||'',farmer:lines[0].farmer||'',status:'في الانتظار'};}
-function requestedForOrder(orderNumber,product,farmer=''){return get('order_lines').filter(line=>String(line.order_number||'').trim()===String(orderNumber||'').trim()&&(!farmer||farmerKey(line.farmer)===farmerKey(farmer))&&sameProductAndUnit(line,product)).reduce((sum,line)=>sum+(Number(line.quantity)||0),0);}
+function requestedForOrder(orderNumber,product,farmer=''){return Math.round((get('order_lines').filter(line=>String(line.order_number||'').trim()===String(orderNumber||'').trim()&&(!farmer||farmerKey(line.farmer)===farmerKey(farmer))&&sameProductAndUnit(line,product)).reduce((sum,line)=>sum+(Number(line.quantity)||0),0)+Number.EPSILON)*1e6)/1e6;}
 function unlinkedDistributionAllocatedForOrder(orderNumber,product,farmer=''){
  const target=String(orderNumber||'').trim();if(!target)return 0;
  const ordersMap=new Map();get('order_lines').filter(line=>(!farmer||farmerKey(line.farmer)===farmerKey(farmer))&&sameProductAndUnit(line,product)).forEach(line=>{const n=String(line.order_number||'').trim();if(!n)return;const g=ordersMap.get(n)||{number:n,farmer:line.farmer||'',date:line.date||orderForNumber(n)?.date||'',requested:0};g.requested+=Number(line.quantity)||0;ordersMap.set(n,g)});
@@ -1229,7 +1383,7 @@ function allocateDistributionAcrossOrders(farmer,product,quantity,reserved=new M
 function refreshOrderStatus(orderNumber){const order=orderForNumber(orderNumber);if(!order)return;const lines=get('order_lines').filter(x=>String(x.order_number||'').trim()===String(orderNumber||'').trim());const allRequested=lines.reduce((n,x)=>n+(Number(x.quantity)||0),0);const grouped=new Map();lines.forEach(line=>{const key=[productRecordKey(line),normalizedUnit(line)].join('\u0000');if(!grouped.has(key))grouped.set(key,line)});const allDistributed=[...grouped.values()].reduce((n,line)=>n+Math.min(requestedForOrder(orderNumber,line,order.farmer),distributedForOrder(orderNumber,line,'',order.farmer)),0);const status=allDistributed<=0?'في الانتظار':allDistributed+1e-9>=allRequested?'مكتمل':'جزئي';const existing=get('orders');const found=existing.find(x=>String(x.number||'').trim()===String(orderNumber||'').trim());if(found&&found.status!==status)put('orders',existing.map(x=>x.id===found.id?{...x,status}:x));}
 function refreshOrdersAffectedByDistribution(record){if(!record)return;const affected=new Set();if(String(record.order_number||'').trim())affected.add(String(record.order_number).trim());else get('order_lines').filter(line=>farmerKey(line.farmer)===farmerKey(record.farmer)&&sameProductAndUnit(line,record)).forEach(line=>{const n=String(line.order_number||'').trim();if(n)affected.add(n)});affected.forEach(refreshOrderStatus);}
 function refreshOrderFinancials(orderNumber){const lines=get('order_lines').filter(x=>String(x.order_number||'').trim()===String(orderNumber||'').trim());const total=lines.reduce((sum,x)=>sum+(Number(x.quantity)||0)*(Number(x.unit_price)||0),0);const orders=get('orders'),found=orders.find(x=>String(x.number||'').trim()===String(orderNumber||'').trim());if(found&&Number(found.total_amount)!==total)put('orders',orders.map(x=>x.id===found.id?{...x,total_amount:total}:x));}
-function availableStock(product){const unit=normalizedUnit({product:product?.name,product_code:product?.code,unit:product?.unit});const matches=x=>productRecordKey(x)===productRecordKey({product:product?.name,product_code:product?.code})&&normalizedUnit(x)===unit;const incoming=get('entries').filter(matches).reduce((s,x)=>s+(Number(x.quantity)||0),0);const outgoing=get('distributions').filter(matches).reduce((s,x)=>s+(Number(x.quantity)||0),0)+get('exits').filter(matches).reduce((s,x)=>s+(Number(x.quantity)||0),0);return (Number(product?.opening)||0)+incoming-outgoing;}
+function availableStock(product){const unit=normalizedUnit({product:product?.name,product_code:product?.code,unit:product?.unit});const matches=x=>productRecordKey(x)===productRecordKey({product:product?.name,product_code:product?.code})&&normalizedUnit(x)===unit;const incoming=get('entries').filter(matches).reduce((s,x)=>s+(Number(x.quantity)||0),0);const outgoing=get('distributions').filter(matches).reduce((s,x)=>s+(Number(x.quantity)||0),0)+get('exits').filter(matches).reduce((s,x)=>s+(Number(x.quantity)||0),0);return Math.round(((Number(product?.opening)||0)+incoming-outgoing+Number.EPSILON)*1e6)/1e6;}
 function productOptionMarkup(){return `<datalist id="farmProductOptions">${get('products').map(p=>`<option value="${esc(p.name)}" label="${esc([p.code,p.type,p.source,p.unit,p.unit_price!==undefined&&p.unit_price!==''?'السعر: '+p.unit_price:''].filter(Boolean).join(' — '))}"></option>`).join('')}</datalist>`}
 function applyProductMetadata(form,productRecord){
  const set=(name,value,locked=true)=>{const el=form.elements[name];if(!el)return;el.value=value??'';if('readOnly'in el)el.readOnly=locked;};
@@ -2068,41 +2222,60 @@ window.addEventListener('focus',()=>{const last=Number(localStorage.getItem('far
 <script>
 (function(){
  // الرئيسية مستقلة؛ لا نضع لوحة التحكم داخل أي مجموعة.
- const GROUPS=[['🏠 الرئيسية',['dashboard']],['👨‍🌾 الفلاحون والأراضي',['farmers','farmer_search','farmer_files','land_plots']],
-  ['🌱 المتابعة الفلاحية',['field_visits','fertilizer_program','fertilizer_archive']],
-  ['📦 المخزن والطلبيات',['products','entries','exits','order_lines','distributions']],
+ const GROUPS=[['👨‍🌾 الفلاحون والأراضي',['farmers','farmer_search','farmer_files','land_plots']],
+  ['🌱 المتابعة الفلاحية',['field_visits','engineer_space','tracking','fertilizer_program','fertilizer_archive','pv_archive']],
+  ['📦 المخزن والطلبيات',['products','orders','order_lines','entries','exits','distributions']],
   ['⚙️ الإدارة',['admin_forms','tasks','team_users','audit_logs','backup','settings']],
   ['🗂️ السجلات والتنبيهات',['records','alerts','weather_alerts']]];
- function tile(text,onclick){const t=document.createElement('button');t.type='button';t.className='nav-group';t.textContent=text;t.style.cssText='min-height:42px;padding:7px 10px;border:1px solid #9fbfab;border-radius:10px;background:#e4f1e8;color:#1f4633;font:inherit;font-size:13px;font-weight:700;line-height:1.25;cursor:pointer';t.onclick=onclick;return t;}
- function choose(name){window.farmGroup=name;organize(true);const view=document.getElementById('view');if(view)view.style.display='none';window.farmRecord();}
+ window.FARM_NAV_GROUPS=GROUPS;
+ // الوجهة الافتراضية: لوحة التحكم لمن يملكها، وإلا صفحة رئيسية تعرض مجموعات العامل وأقسامه (وليس التنبيهات).
+ window.farmDefaultSection=()=>canSee('dashboard')?'dashboard':'worker_home';
+ const navItems=()=>[...document.querySelectorAll('#nav > .nav[data-k]')];
+ const groupKeys=name=>((GROUPS.find(g=>g[0]===name)||[])[1]||[]).filter(k=>document.querySelector('#nav .nav[data-k="'+k+'"]'));
+ function tile(text,onclick,count){const t=document.createElement('button');t.type='button';t.className='nav-group';t.textContent=text;if(count){const b=document.createElement('span');b.className='nav-count';b.textContent=count;t.appendChild(b);}t.onclick=onclick;return t;}
+ function scrollToView(){setTimeout(()=>{const v=document.getElementById('view');if(v&&v.scrollIntoView)v.scrollIntoView({block:'start',behavior:'smooth'});},30);}
+ // الضغط على مجموعة يفتح أول قسم متاح فيها فوراً (محتوى القسم + أقسام المجموعة)، لا يكتفي بتغيير لون الزر.
+ function choose(name){
+  const keys=groupKeys(name);if(!keys.length)return;
+  window.farmGroup=name;
+  if(!keys.includes(active)){active=keys[0];activeFarmerCardId=null;activeProductCardId=null;activeProductGalleryId=null;activeOrderFarmerKey=null;}
+  const view=document.getElementById('view');if(view)view.style.display='';
+  render();scrollToView();
+ }
+ window.farmChooseGroup=choose;
+ window.farmOpenSection=key=>{const g=GROUPS.find(x=>x[1].includes(key));if(g)window.farmGroup=g[0];active=key;activeFarmerCardId=null;activeProductCardId=null;activeProductGalleryId=null;activeOrderFarmerKey=null;render();scrollToView();};
  function organize(force){
   const first=document.querySelector('#nav .nav[data-k]');if(!first)return;
   const box=first.parentElement,items=[...box.querySelectorAll(':scope > .nav[data-k]')];
-  // من ليست له لوحة تحكم (ميداني، ملفات) تبقى قائمة المجموعات ظاهرة له
-  if(!canSee('dashboard'))box.style.display='';
+  box.style.display='';
   if(!force&&box.querySelector(':scope > .nav-group'))return;
-  box.querySelectorAll(':scope > .nav-group').forEach(x=>x.remove());
+  box.querySelectorAll(':scope > .nav-group,:scope > .nav-title').forEach(x=>x.remove());
   const home=items.find(x=>x.dataset.k==='dashboard');
   const view=document.getElementById('view');
-  items.forEach(x=>{if(!x.dataset.groupViewBound){x.dataset.groupViewBound='1';x.addEventListener('click',()=>{if(view)view.style.display='';});}});
+  items.forEach(x=>{if(!x.dataset.groupViewBound){x.dataset.groupViewBound='1';x.addEventListener('click',()=>{if(view)view.style.display='';scrollToView();});}});
   const sectionItems=items.filter(x=>x.dataset.k!=='dashboard');
-  const known=GROUPS.flatMap(g=>g[1]),other=sectionItems.map(x=>x.dataset.k).filter(k=>!known.includes(k));
-  const groups=[...GROUPS,['🗃️ أخرى',other]].map(([t,keys])=>[t,keys.map(k=>sectionItems.find(x=>x.dataset.k===k)).filter(Boolean)]).filter(g=>g[1].length);
-  // إذا كان المستخدم داخل قسم، نضمن بقاء مجموعته مفتوحة حتى عند إعادة بناء القائمة.
+  const groups=GROUPS.map(([t,keys])=>[t,keys.map(k=>sectionItems.find(x=>x.dataset.k===k)).filter(Boolean)]).filter(g=>g[1].length);
+  const other=sectionItems.filter(x=>!GROUPS.some(([,keys])=>keys.includes(x.dataset.k)));
+  if(other.length)console.warn('أقسام غير مصنفة في مجموعات التنقل:',other.map(x=>x.dataset.k));
+  // في الرئيسية لا توجد مجموعة مفتوحة؛ وداخل أي قسم تبقى مجموعته مفتوحة.
+  if(active==='dashboard'||active==='worker_home')window.farmGroup=null;
   const activeKey=sectionItems.find(x=>x.classList.contains('active'))?.dataset.k;
   if(activeKey&&!groups.some(g=>g[0]===window.farmGroup&&g[1].some(x=>x.dataset.k===activeKey))){
    const owner=groups.find(g=>g[1].some(x=>x.dataset.k===activeKey));if(owner)window.farmGroup=owner[0];
   }
   const open=groups.find(g=>g[0]===window.farmGroup);
   items.forEach(x=>x.style.display='none');
-  // زر الرئيسية مستقل ويعرض لوحة التحكم فقط؛ بقية المجموعات تبقى في صفها أعلى الأقسام.
   if(home){home.style.display='';box.appendChild(home);}
-  groups.forEach(([t,list])=>{const g=tile(t,()=>choose(t));if(open&&open[0]===t){g.style.background='#c9e4d1';g.style.borderColor='#2f7a4d';g.style.boxShadow='inset 0 -3px 0 #2f7a4d';g.setAttribute('aria-pressed','true');}box.appendChild(g);});
+  else if(currentRole!=='blocked'){const h=tile('🏠 الرئيسية',()=>{window.farmGroup=null;active='worker_home';render();scrollToView();});h.dataset.home='1';if(active==='worker_home'){h.classList.add('on');h.setAttribute('aria-pressed','true');}box.appendChild(h);}
+  groups.forEach(([t,list])=>{const g=tile(t,()=>choose(t),list.length);g.dataset.group=t;if(open&&open[0]===t){g.classList.add('on');g.setAttribute('aria-pressed','true');}box.appendChild(g);});
   if(!open)return;
-  const title=document.createElement('div');title.className='nav-group';title.textContent='أقسام '+open[0];title.style.cssText='grid-column:1/-1;flex:0 0 100%;font-weight:700;padding:6px 4px';
+  const title=document.createElement('div');title.className='nav-title';title.textContent='أقسام '+open[0];
   box.appendChild(title);open[1].forEach(x=>{x.style.display='';box.appendChild(x);});
   if(open[1].some(x=>x.dataset.k==='field_visits'))box.appendChild(tile('📊 التقرير الأسبوعي للزيارات',()=>weeklyVisitsReport()));
  }
+ // render() يعيد إنشاء أزرار القائمة؛ أعد تنظيمها بعد كل عملية عرض حتى تبقى مجموعات العامل ثابتة.
+ const renderBeforeGrouping=render;
+ render=function(){const result=renderBeforeGrouping.apply(this,arguments);organize(true);return result;};
  // الأقسام المزالة من القائمة تبقى بياناتها كما هي
  const pending=()=>{try{return JSON.parse(localStorage.getItem('farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy'))||'{}')}catch{return {}}};
  const count=()=>Object.values(pending()).reduce((n,v)=>n+(v.ops?.length||0)+(v.legacyRowsUnresolved?.length||0)+(v.legacyDeleteIds?.length||0),0);
@@ -2123,8 +2296,7 @@ window.addEventListener('focus',()=>{const last=Number(localStorage.getItem('far
   o.appendChild(c);document.body.appendChild(o);
  }
  btn.onclick=panel;
- for(const k of ['tracking','engineer_space']){const i=names.findIndex(n=>n[0]===k);if(i>=0)names.splice(i,1);}
- for(const item of [['field_visits','سجل الزيارات'],['land_plots','سجل القطع'],['fertilizer_program','برنامج التسميد'],['fertilizer_archive','أرشيف التسميد']])if(!names.some(n=>n[0]===item[0]))names.push(item);
+ for(const item of [['field_visits','سجل الزيارات'],['land_plots','سجل القطع'],['fertilizer_program','برنامج التسميد'],['fertilizer_archive','أرشيف التسميد'],['pv_archive','أرشيف محاضر PV']])if(!names.some(n=>n[0]===item[0]))names.push(item);
  const baseCanSee=canSee;canSee=function(k){return baseCanSee(k)||(k==='field_visits'&&baseCanSee('engineer_space'));};
  if(activeUser)render();
  setInterval(()=>{if(activeUser){refresh();organize();}else{btn.remove();document.getElementById('syncPanel')?.remove();}},5000);
@@ -2174,4 +2346,387 @@ window.addEventListener('focus',()=>{const last=Number(localStorage.getItem('far
  setInterval(()=>{const bar=document.querySelector('.syncbar');if(activeUser&&bar){if(!btn.isConnected)bar.prepend(btn);}else{btn.remove();close();}},5000);
 })();
 </script>
+<style id="proLayerStyle">
+/* ===== طبقة الواجهة الاحترافية: التنقل، الصفحة الرئيسية للعامل، قائمة الزر الأيمن، التعديل ===== */
+#nav .nav-group{display:flex;align-items:center;justify-content:center;gap:7px;min-height:46px!important;padding:8px 10px!important;border:1px solid #9fbfab;border-radius:12px!important;background:#e4f1e8;color:#1f4633;font:inherit;font-size:13px!important;font-weight:700;line-height:1.25!important;cursor:pointer;transition:background .15s,transform .15s,box-shadow .15s}
+#nav .nav-group:hover{background:#d3eadb;transform:translateY(-1px)}
+#nav .nav-group.on{background:linear-gradient(135deg,#075b38,#0a8a56);color:#fff;border-color:#075b38;box-shadow:0 4px 12px #075b3855}
+#nav .nav-group:focus-visible,#nav .nav:focus-visible{outline:3px solid #d2a83e;outline-offset:2px}
+#nav .nav-count{background:#fff;color:#075b38;border-radius:999px;font-size:11px;padding:1px 8px;font-weight:800;min-width:22px;text-align:center}
+#nav .nav-title{grid-column:1/-1;font-weight:800;padding:10px 4px 2px;color:#24583b;border-top:1px dashed #b9cebf;margin-top:4px;font-size:14px}
+.pl-permbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-4px 0 12px;font-size:12px;color:#53675b}
+.pl-chip{display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border-radius:999px;border:1px solid #c8d9ce;background:#fff;font-weight:700}
+.pl-chip.ok{background:#e4f3e8;border-color:#8fc4a0;color:#075b38}.pl-chip.no{background:#f6eeee;border-color:#e2c3c0;color:#9a4a45;text-decoration:line-through;opacity:.8}
+.pl-note{background:#fff7e0;border:1px solid #e6cf8a;border-radius:12px;padding:12px 14px;color:#6b4e08;font-weight:700}
+.wh-hero{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;padding:18px 20px;border-radius:18px;background:linear-gradient(120deg,#064d31,#0a8a56);color:#fff;margin-bottom:14px;box-shadow:0 6px 18px #064d3140}
+.wh-hero h2{margin:0 0 6px;color:#fff!important;font-size:22px}.wh-hero p{margin:0;opacity:.92;line-height:1.7}
+.wh-stat{display:flex;gap:10px}.wh-stat div{background:#ffffff1f;border:1px solid #ffffff40;border-radius:14px;padding:8px 16px;text-align:center;min-width:86px}.wh-stat b{display:block;font-size:24px}.wh-stat span{font-size:12px;opacity:.9}
+.wh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}
+.wh-group{background:#fff;border:1px solid #c8d9ce;border-radius:16px;overflow:hidden;box-shadow:0 3px 12px #18342612}
+.wh-group>header{display:flex;justify-content:space-between;align-items:center;padding:11px 14px;background:#edf5ef;border-bottom:1px solid #d9e5dc;color:#174f35;font-weight:800;font-size:15px}
+.wh-group>header button{background:#075b38;color:#fff;border:0;border-radius:8px;padding:5px 12px;font:inherit;font-size:12px;cursor:pointer}
+.wh-secs{display:grid;gap:8px;padding:10px}
+.wh-sec{display:flex;align-items:center;gap:10px;text-align:right;width:100%;padding:10px 12px;border:1px solid #dbe6de;border-radius:12px;background:#fbfdfb;font:inherit;color:#183426;cursor:pointer;transition:.15s}
+.wh-sec:hover,.wh-sec:focus-visible{background:#e4f3e8;border-color:#7fb893;transform:translateY(-1px);outline:none}
+.wh-sec .ic{font-size:22px;flex:none}.wh-sec .tx{flex:1;min-width:0}.wh-sec .tx b{display:block;font-size:14px}.wh-sec .tx small{color:#6b7d72;font-size:11px}
+.wh-empty{padding:24px;text-align:center;color:#6b4e08;background:#fff7e0;border:1px solid #e6cf8a;border-radius:14px;font-weight:700;line-height:1.9}
+.ctx-menu{position:fixed;z-index:10050;min-width:230px;max-width:min(320px,94vw);background:#fff;border:1px solid #c8d9ce;border-radius:14px;box-shadow:0 14px 38px #0000003a;padding:6px;direction:rtl;font-size:14px;animation:ctxIn .12s ease-out}
+@keyframes ctxIn{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+.ctx-head{padding:7px 10px 5px;font-size:12px;color:#53675b;font-weight:800;border-bottom:1px solid #edf2ee;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctx-item{display:flex;align-items:center;gap:9px;width:100%;padding:8px 10px;border:0;background:none;border-radius:9px;text-align:right;font:inherit;cursor:pointer;color:#183426}
+.ctx-item:hover,.ctx-item:focus{background:#e4f3e8;outline:none}.ctx-item.danger{color:#a9433d}.ctx-item.danger:hover,.ctx-item.danger:focus{background:#fbeceb}
+.ctx-item[disabled]{opacity:.5;cursor:default;background:none}.ctx-item .k{margin-inline-start:auto;font-size:11px;color:#7a8b80;direction:ltr}
+.ctx-sep{height:1px;background:#e8efe9;margin:4px 6px}
+tr.ctx-target,.wh-sec.ctx-target{outline:2px solid #2f7a4d;outline-offset:-2px;background:#eef8f1}
+#records tbody tr{transition:background .12s}#records tbody tr:hover{background:#f3faf5}
+.pl-overlay{position:fixed;inset:0;background:#0007;z-index:10040;display:flex;align-items:center;justify-content:center;padding:14px}
+.pl-modal{background:#fff;border-radius:18px;width:min(760px,100%);max-height:92vh;overflow:auto;padding:18px 20px;box-shadow:0 20px 50px #0005;direction:rtl}
+.pl-modal h3{margin:0 0 4px;color:#174f35;font-size:19px}.pl-modal .sub{margin:0 0 14px;color:#53675b;font-size:13px}
+.pl-modal .pl-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.pl-modal .pl-form .field.wide{grid-column:1/-1}.pl-modal .pl-form .field input,.pl-modal .pl-form .field select,.pl-modal .pl-form .field textarea{width:100%}
+.pl-modal .pl-form input[readonly],.pl-modal .pl-form input:disabled,.pl-modal .pl-form select:disabled{background:#eef2ef;color:#55665c}
+.pl-modal .pl-err{color:#a9433d;font-weight:700;min-height:22px;margin:8px 0 0}
+.pl-modal .pl-actions{display:flex;gap:8px;justify-content:flex-start;margin-top:12px;flex-wrap:wrap}
+.pl-kbd{display:inline-block;min-width:26px;padding:2px 8px;border:1px solid #b9cebf;border-bottom-width:3px;border-radius:7px;background:#f6faf7;font:700 12px Tahoma,monospace;direction:ltr;text-align:center}
+.pl-short{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;align-items:center;margin:8px 0}
+.pl-toast{position:fixed;bottom:74px;left:50%;transform:translateX(-50%);background:#183426;color:#fff;padding:10px 18px;border-radius:12px;z-index:10060;box-shadow:0 8px 22px #0004;font-size:14px;max-width:92vw;animation:ctxIn .15s}
+.pl-hint-bar{font-size:12px;color:#6b7d72;margin:0 0 8px}
+#permissionGroups .group-toggle{white-space:nowrap}#permissionGroups .group-toggle input{width:19px;height:19px}
+@media(max-width:600px){.pl-modal .pl-form{grid-template-columns:1fr}.wh-hero{padding:14px}.wh-hero h2{font-size:19px}.ctx-menu{min-width:200px}}
+@media print{.ctx-menu,.pl-overlay,.pl-toast,.pl-permbar{display:none!important}}
+</style>
+<script>
+(function(){
+ 'use strict';
+ const $q=(s,r=document)=>r.querySelector(s);
+ const GROUPS=()=>window.FARM_NAV_GROUPS||[];
+ const ICONS={dashboard:'📊',records:'🗂️',alerts:'🔔',weather_alerts:'🌦️',land_plots:'🗺️',farmers:'👨‍🌾',farmer_files:'📁',products:'📦',orders:'🧾',order_lines:'📋',distributions:'🚚',entries:'📥',exits:'🔁',field_visits:'🌱',tracking:'📈',farmer_search:'🔎',backup:'💾',engineer_space:'🧑‍🌾',settings:'⚙️',team_users:'👥',admin_forms:'📝',tasks:'📌',audit_logs:'🧾',fertilizer_program:'🌿',fertilizer_archive:'🗃️',pv_archive:'📄'};
+ const ACTIONS=[['read','عرض','👁'],['create','إضافة','＋'],['update','تعديل','✎'],['delete','حذف','🗑']];
+ const sectionLabel=k=>{const n=(typeof names!=='undefined'?names:[]).find(x=>x[0]===k);return n?n[1]:(defs[k]?.title||k);};
+ const perms=k=>({read:canSee(k),create:canDoAction(k,'create'),update:canDoAction(k,'update'),delete:canDoAction(k,'delete')});
+ const hasNav=k=>!!$q('#nav .nav[data-k="'+k+'"]');
+ const chips=p=>ACTIONS.map(([a,l,i])=>`<span class="pl-chip ${p[a]?'ok':'no'}">${i} ${l}</span>`).join('');
+ const roleName=()=>currentRole==='admin'?'مدير':(window.FARM_RBAC&&window.FARM_RBAC.roleLabel?window.FARM_RBAC.roleLabel(currentRole):'عامل');
+
+ window.arCount=(n,w)=>n===1?w[0]:n===2?w[1]:(n>=3&&n<=10?n+' '+w[2]:n+' '+w[3]);
+ function toast(msg,ms=2600){document.querySelectorAll('.pl-toast').forEach(x=>x.remove());const t=document.createElement('div');t.className='pl-toast';t.setAttribute('role','status');t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),ms);}
+ window.farmToast=toast;
+ async function copyText(text){try{await navigator.clipboard.writeText(text);}catch(e){const ta=document.createElement('textarea');ta.value=text;ta.style.cssText='position:fixed;opacity:0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');}catch(_){}ta.remove();}toast('تم النسخ ✓');}
+
+ // ================= الصفحة الرئيسية للعامل =================
+ window.workerHomeView=function(){
+  const v=document.getElementById('view');
+  const name=window.currentWorkerName||String(activeUser?.email||'').split('@')[0]||'زميلنا';
+  const groups=GROUPS().map(([t,keys])=>[t,keys.filter(hasNav)]).filter(g=>g[1].length);
+  const nSec=groups.reduce((n,g)=>n+g[1].length,0);
+  if(!groups.length){v.innerHTML=`<div class="wh-empty">لم يمنحك المدير أي قسم بعد.<br>تواصل مع مدير الشركة لتفعيل الأقسام والصلاحيات المناسبة لعملك.</div>`;return;}
+  v.innerHTML=`<div class="wh-hero"><div><h2>👋 مرحباً ${esc(name)}</h2><p>الدور: <b>${esc(roleName())}</b> — هذه المجموعات والأقسام هي المخصصة لك فقط. اختر قسماً للبدء، أو اضغط بالزر الأيمن على أي سجل لتظهر لك الاختصارات.</p></div><div class="wh-stat"><div><b>${groups.length}</b><span>${groups.length===1?'مجموعة':groups.length===2?'مجموعتان':'مجموعات'}</span></div><div><b>${nSec}</b><span>${nSec===1?'قسم':nSec===2?'قسمان':'أقسام'}</span></div></div></div>
+  <div class="wh-grid">${groups.map(([t,keys])=>`<section class="wh-group"><header><span>${esc(t)}</span><button type="button" data-open-group="${esc(t)}">فتح المجموعة ←</button></header><div class="wh-secs">${keys.map(k=>{const p=perms(k),isData=!!defs[k];return `<button type="button" class="wh-sec" data-open-section="${k}"><span class="ic">${ICONS[k]||'📌'}</span><span class="tx"><b>${esc(sectionLabel(k))}</b><small>${isData?ACTIONS.filter(([a])=>p[a]).map(([,l])=>l).join(' • ')||'—':'متاح'}</small></span></button>`}).join('')}</div></section>`).join('')}</div>`;
+  v.querySelectorAll('[data-open-group]').forEach(b=>b.onclick=()=>window.farmChooseGroup(b.dataset.openGroup));
+  v.querySelectorAll('[data-open-section]').forEach(b=>b.onclick=()=>window.farmOpenSection(b.dataset.openSection));
+ };
+
+ // ================= واجهة تراعي الصلاحيات =================
+ let applying=false,scheduled=false;
+ const FORM_SECTION={form:()=>active,orderLinesForm:()=>'order_lines',distributionForm:()=>'distributions',fertForm:()=>'fertilizer_program',pvForm:()=>'pv_archive'};
+ const EDITABLE=['farmers','land_plots','farmer_files','products','entries','exits','field_visits'];
+ function applyPermissionUI(){
+  if(applying)return;const v=document.getElementById('view');if(!v||typeof activeUser==='undefined'||!activeUser)return;
+  applying=true;
+  try{
+   const k=active,isAdmin=currentRole==='admin';
+   // شريط صلاحيات القسم الحالي
+   if(!isAdmin&&(defs[k]||['fertilizer_program','fertilizer_archive','pv_archive'].includes(k))){
+    if(!$q('.pl-permbar',v)){const h=$q('.section-heading',v);const bar=document.createElement('div');bar.className='pl-permbar';bar.innerHTML='<span>صلاحياتك في هذا القسم:</span>'+chips(perms(k));if(h)h.after(bar);else v.prepend(bar);}
+   }
+   // إخفاء/تعطيل نماذج الإضافة عند غياب الصلاحية
+   if(!isAdmin){
+    for(const [formId,secFn] of Object.entries(FORM_SECTION)){
+     const form=$q('#'+formId,v);if(!form||form.dataset.plGuard)continue;
+     const sec=secFn(),p=perms(sec);
+     if(!p.create&&!p.update){
+      form.dataset.plGuard='1';
+      if(formId==='form'){const panel=form.closest('.panel');if(panel){panel.innerHTML=`<div class="pl-note">🔒 لا تملك صلاحية الإضافة في هذا القسم. يمكنك الاطلاع على السجلات أدناه${p.read?'':''}.</div>`;}}
+      else{form.querySelectorAll('button,input,select,textarea').forEach(el=>{el.disabled=true;});form.insertAdjacentHTML('beforebegin','<div class="pl-note">🔒 لا تملك صلاحية الإضافة أو التعديل في هذا القسم؛ الصفحة للاطلاع فقط.</div>');}
+     }
+    }
+    const p=perms(k);
+    if(!p.delete)v.querySelectorAll('#records [data-id],#records [data-delete-order]').forEach(b=>b.remove());
+    if(!p.update){
+     v.querySelectorAll('#records [data-inline-edit]').forEach(c=>{c.onclick=null;c.removeAttribute('data-inline-edit');c.removeAttribute('title');});
+     v.querySelectorAll('#records [data-edit-order]').forEach(b=>b.remove());
+    }
+   }
+   // زر ✎ تعديل السجل لكل صف في الأقسام القابلة للتعديل
+   if(EDITABLE.includes(k)&&(isAdmin||perms(k).update)){
+    v.querySelectorAll('#records tbody tr').forEach(tr=>{
+     const del=$q('[data-id]',tr);if(!del||$q('[data-edit-record]',tr))return;
+     const b=document.createElement('button');b.type='button';b.className='btn light icon-action';b.dataset.editRecord=del.dataset.id;b.title='تعديل السجل (كل الحقول)';b.setAttribute('aria-label','تعديل السجل');b.textContent='✎';
+     b.onclick=()=>openEditModal(k,b.dataset.editRecord);del.parentElement.insertBefore(b,del);
+    });
+   }
+  }finally{applying=false;}
+ }
+ function schedule(){if(scheduled)return;scheduled=true;requestAnimationFrame(()=>{scheduled=false;applyPermissionUI();});}
+ const viewEl=document.getElementById('view');
+ if(viewEl)new MutationObserver(schedule).observe(viewEl,{childList:true,subtree:true});
+
+ // ================= نافذة تعديل السجل (فوق المعلومات السابقة) =================
+ const AREA_TEXT=new Set(['notes','problems','recommendations','pests','treatment']);
+ const LOCKED_PLOT_FIELDS=['sowing_date','seed_quality','seed_dose_per_ha','seed_generation'];
+ function productHasMovements(p){
+  const key=farmerKey(p.name),code=String(p.code||'').trim().toLowerCase();
+  return ['entries','exits','order_lines','distributions'].some(c=>get(c).some(r=>(code&&String(r.product_code||'').trim().toLowerCase()===code)||farmerKey(r.product||'')===key));
+ }
+ function closeModal(){document.querySelectorAll('.pl-overlay').forEach(x=>x.remove());}
+ function fieldHtml(k,f,rec,locked){
+  const [key,label0,type]=f;let label=label0;
+  if(k==='products'&&key==='opening')label='الرصيد الافتتاحي (قبل حركات الدخول والخروج)';
+  const val=rec[key]??'';const ro=locked.includes(key);const wide=AREA_TEXT.has(key)?' wide':'';
+  let ctl;
+  if(type.startsWith('select:')){
+   let opts=type.slice(7).split(',').filter(x=>x&&x!=='__FARMERS__');
+   if(type.includes('__FARMERS__'))opts=get('farmers').map(x=>x.name);
+   if(val&&!opts.includes(String(val)))opts=[String(val),...opts];
+   ctl=`<select name="${key}" ${ro?'disabled':''}><option value="">—</option>${opts.map(o=>`<option value="${esc(o)}" ${String(val)===String(o)?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+  }else if(['farmer'].includes(key)&&['land_plots','farmer_files'].includes(k)){
+   ctl=`<input name="farmer" list="plFarmerList" value="${esc(val)}" ${ro?'disabled':''} autocomplete="off"><datalist id="plFarmerList">${get('farmers').map(x=>`<option value="${esc(x.name)}"></option>`).join('')}</datalist>`;
+  }else if(['entries','exits'].includes(k)&&key==='product'){
+   ctl=`<input name="product" list="plProductList" value="${esc(val)}" autocomplete="off"><datalist id="plProductList">${get('products').map(x=>`<option value="${esc(x.name)}"></option>`).join('')}</datalist>`;
+  }else if(['entries','exits'].includes(k)&&key==='unit'){
+   const units=(typeof FARM_UNITS!=='undefined'?FARM_UNITS:[]);const opts=val&&!units.includes(val)?[val,...units]:units;
+   ctl=`<select name="unit"><option value="">اختر الوحدة</option>${opts.map(o=>`<option ${String(val)===String(o)?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+  }else if(AREA_TEXT.has(key)){
+   ctl=`<textarea name="${key}" rows="2">${esc(val)}</textarea>`;
+  }else if(type==='number'){
+   ctl=`<input name="${key}" type="number" step="any" min="0" value="${esc(val)}" ${ro?'readonly':''}>`;
+  }else if(type==='date'){
+   ctl=`<input name="${key}" type="date" value="${esc(String(val).slice(0,10))}" ${ro?'readonly':''}>`;
+  }else{
+   ctl=`<input name="${key}" type="${type==='tel'?'tel':'text'}" value="${esc(val)}" ${ro?'readonly':''}>`;
+  }
+  return `<div class="field${wide}"><label>${esc(label)}${ro?' 🔒':''}</label>${ctl}</div>`;
+ }
+ function openEditModal(k,recId){
+  if(!(currentRole==='admin'||canDoAction(k,'update'))){toast('لا تملك صلاحية التعديل في هذا القسم');return;}
+  const rec=get(k).find(x=>String(x.id)===String(recId));if(!rec){toast('تعذر العثور على السجل');return;}
+  closeModal();
+  const d=defs[k];let fields=d.fields.filter(f=>!(k==='land_plots'&&LOCKED_PLOT_FIELDS.includes(f[0])));
+  if(k==='field_visits')fields=fields.filter(f=>f[0]!=='plot_code');
+  if(['entries','exits'].includes(k))fields=fields.filter(f=>!['product_code','product_type'].includes(f[0]));
+  const locked=[];
+  if(k==='field_visits')locked.push('farmer');
+  if(k==='products'&&productHasMovements(rec))locked.push('code','name','unit');
+  const o=document.createElement('div');o.className='pl-overlay';
+  o.innerHTML=`<div class="pl-modal" role="dialog" aria-modal="true" aria-label="تعديل السجل"><h3>✎ تعديل — ${esc(d.title)}</h3><p class="sub">عدّل المعلومات السابقة مباشرة ثم احفظ. الحقول المقفلة 🔒 مرتبطة بحركات أخرى ولا يمكن تغييرها حفاظاً على سلامة الحسابات.</p><form class="pl-form" id="plEditForm">${fields.map(f=>fieldHtml(k,f,rec,locked)).join('')}</form><p class="pl-err" id="plEditErr" role="alert"></p><div class="pl-actions"><button type="button" class="btn" id="plEditSave">💾 حفظ التعديلات</button><button type="button" class="btn light" id="plEditCancel">إلغاء</button></div></div>`;
+  document.body.appendChild(o);
+  o.addEventListener('mousedown',e=>{if(e.target===o)closeModal();});
+  $q('#plEditCancel',o).onclick=closeModal;
+  const form=$q('#plEditForm',o),err=$q('#plEditErr',o);
+  form.querySelector('input:not([readonly]):not(:disabled),select:not(:disabled),textarea')?.focus();
+  const save=async()=>{
+   err.textContent='';
+   const raw=Object.fromEntries(new FormData(form));const next={...rec};
+   for(const [key,label,type] of fields){
+    if(locked.includes(key)||!(key in raw))continue;
+    let v=String(raw[key]??'').trim();
+    if(type==='number'){
+     if(v===''){next[key]=null;continue;}
+     const n=Number(v);if(!Number.isFinite(n)||n<0){err.textContent=`«${label}» يجب أن يكون رقماً صحيحاً غير سالب.`;return;}
+     next[key]=n;
+    }else next[key]=v===''?null:v;
+   }
+   const bad=validateEdit(k,rec,next);if(bad){err.textContent=bad;return;}
+   const btn=$q('#plEditSave',o);btn.disabled=true;btn.textContent='جارٍ الحفظ...';
+   try{
+    const before=get(k);
+    const ok=await put(k,before.map(x=>String(x.id)===String(rec.id)?{...next,updatedAt:new Date().toISOString()}:x));
+    closeModal();toast(ok?'تم حفظ التعديلات ومزامنتها ✓':'حُفظ محلياً — تعذرت المزامنة مع Firebase الآن');
+    if(typeof load==='function'&&$q('#records'))load(k);
+   }catch(e){err.textContent='تعذر الحفظ: '+(e.message||e);btn.disabled=false;btn.textContent='💾 حفظ التعديلات';}
+  };
+  $q('#plEditSave',o).onclick=save;
+  form.addEventListener('submit',e=>{e.preventDefault();save();});
+ }
+ // تحقق حسابي ومنطقي قبل الحفظ؛ يعيد نص الخطأ أو null
+ function validateEdit(k,old,next){
+  const dup=(rows,fn)=>rows.some(x=>String(x.id)!==String(old.id)&&fn(x));
+  if(k==='farmers'){
+   if(!next.name)return 'اسم الفلاح مطلوب.';
+   if(dup(get('farmers'),x=>farmerKey(x.name)===farmerKey(next.name)))return 'يوجد فلاح آخر بنفس الاسم؛ غيّر الاسم أو أضف ما يميّزه.';
+   if(next.phone&&!/^[0-9+\s().-]{6,20}$/.test(String(next.phone)))return 'رقم الهاتف غير صالح (أرقام فقط، من 6 إلى 20 خانة).';
+  }
+  if(k==='land_plots'){
+   if(!next.plot_code)return 'رمز القطعة مطلوب.';
+   if(!(Number(next.area)>0))return 'المساحة يجب أن تكون أكبر من صفر.';
+   const f=findFarmerByName(next.farmer);if(!f)return 'اختر فلاحاً مسجلاً من القائمة حتى ترتبط القطعة ببطاقته.';
+   next.farmer=f.name;next.farmer_id=f.id||null;
+   if(dup(get('land_plots'),x=>String(x.farmer_id||farmerKey(x.farmer))===String(f.id||farmerKey(f.name))&&String(x.plot_code||'').trim().toLowerCase()===String(next.plot_code).trim().toLowerCase()))return 'لهذا الفلاح قطعة أخرى بنفس الرمز.';
+  }
+  if(k==='farmer_files'){
+   const f=findFarmerByName(next.farmer);if(!f)return 'اختر فلاحاً مسجلاً من القائمة.';
+   next.farmer=f.name;next.farmer_id=f.id||null;next.farmer_code=f.code||next.farmer_code||null;next.commune=f.commune||next.commune||null;
+  }
+  if(k==='products'){
+   if(!next.name)return 'اسم المنتج مطلوب.';if(!next.code)return 'كود المنتج مطلوب.';if(!next.unit)return 'وحدة المنتج مطلوبة.';
+   if(dup(get('products'),x=>farmerKey(x.name)===farmerKey(next.name)))return 'يوجد منتج آخر بنفس الاسم.';
+   if(dup(get('products'),x=>String(x.code||'').trim().toLowerCase()===String(next.code).trim().toLowerCase()))return 'كود المنتج مستعمل لمنتج آخر.';
+  }
+  if(['entries','exits'].includes(k)){
+   if(!next.date)return 'التاريخ مطلوب.';
+   const m=findProductByName(next.product||'');if(!m)return 'اختر منتجاً مسجلاً في قائمة المنتجات.';
+   if(!(Number(next.quantity)>0))return 'الكمية يجب أن تكون أكبر من صفر.';
+   if(!next.unit)return 'الوحدة مطلوبة.';
+   next.product=m.name;next.product_code=m.code||'';next.product_type=m.type||'';
+   // لا نسمح بأن يصبح رصيد المنتج سالباً بسبب هذا التعديل
+   const snapshot=farmCache[k],before=availableStock(m);
+   farmCache[k]=snapshot.map(x=>String(x.id)===String(old.id)?next:x);
+   const after=availableStock(m);farmCache[k]=snapshot;
+   if(after<-1e-9&&after<before-1e-9)return `لا يمكن حفظ التعديل: سيصبح رصيد «${m.name}» ${after.toLocaleString('ar-DZ',{maximumFractionDigits:3})} أي أقل من الصفر.`;
+  }
+  if(k==='field_visits'){
+   if(!next.date)return 'تاريخ الزيارة مطلوب.';
+   if(next.stage!=='الحصاد'&&(Number(next.production)>0||Number(next.yield)>0))return 'الإنتاج والإنتاجية يُسجَّلان في مرحلة «الحصاد» فقط.';
+  }
+  return null;
+ }
+ window.farmOpenEditModal=openEditModal;
+
+ // ================= طباعة / نسخ سجل =================
+ function recordLines(k,rec){
+  const d=defs[k];if(!d)return [];
+  return d.fields.map(([key,label])=>{let v=rec[key];if(v===null||v===undefined||v==='')return null;if(typeof v==='object')return null;return [label,String(v)];}).filter(Boolean);
+ }
+ function printRecord(k,rec){
+  const rows=recordLines(k,rec);const w=window.open('','_blank');if(!w){toast('اسمح بفتح النوافذ المنبثقة للطباعة');return;}
+  const title=defs[k]?.title||'سجل';
+  w.document.write('<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>body{font-family:Tahoma,Arial,sans-serif;margin:24px;color:#183426}h1{font-size:21px;color:#075b38;border-bottom:3px solid #087346;padding-bottom:8px}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{border:1px solid #b9cebf;padding:9px 12px;text-align:right;font-size:14px}th{background:#edf5ef;width:34%}.f{margin-top:30px;color:#6b7d72;font-size:12px;text-align:center}@page{size:A4;margin:14mm}</style></head><body><h1>'+esc(title)+'</h1><table>'+rows.map(([a,b])=>'<tr><th>'+esc(a)+'</th><td>'+esc(b)+'</td></tr>').join('')+'</table><div class="f">طُبع بتاريخ '+new Date().toLocaleDateString('ar-DZ')+' — التسيير الفلاحي</div><script>window.onload=()=>setTimeout(()=>window.print(),250)<\/script></body></html>');
+  w.document.close();
+ }
+
+ // ================= قائمة الزر الأيمن =================
+ let menuEl=null,lastTarget=null,menuAt=0;
+ function closeMenu(){if(menuEl){menuEl.remove();menuEl=null;}if(lastTarget){lastTarget.classList.remove('ctx-target');lastTarget=null;}}
+ function showMenu(x,y,head,items,target){
+  closeMenu();
+  const m=document.createElement('div');m.className='ctx-menu';m.setAttribute('role','menu');
+  if(head){const h=document.createElement('div');h.className='ctx-head';h.textContent=head;m.appendChild(h);}
+  let n=0;
+  items.forEach(it=>{
+   if(it==='-'){if(n&&m.lastChild&&!m.lastChild.classList.contains('ctx-sep')){const s=document.createElement('div');s.className='ctx-sep';m.appendChild(s);}return;}
+   if(!it)return;
+   const b=document.createElement('button');b.type='button';b.className='ctx-item'+(it.danger?' danger':'');b.setAttribute('role','menuitem');
+   b.innerHTML=`<span>${it.icon||''}</span><span></span>${it.key?`<span class="k">${it.key}</span>`:''}`;b.children[1].textContent=it.label;
+   if(it.disabled)b.disabled=true;else b.onclick=()=>{closeMenu();try{it.run();}catch(e){console.error(e);toast('تعذر تنفيذ الأمر');}};
+   m.appendChild(b);n++;
+  });
+  if(m.lastChild&&m.lastChild.classList.contains('ctx-sep'))m.lastChild.remove();
+  if(!n)return;
+  document.body.appendChild(m);menuEl=m;menuAt=Date.now();
+  const r=m.getBoundingClientRect(),W=window.innerWidth,H=window.innerHeight;
+  m.style.left=Math.max(6,Math.min(x,W-r.width-6))+'px';m.style.top=Math.max(6,Math.min(y,H-r.height-6))+'px';
+  if(target){target.classList.add('ctx-target');lastTarget=target;}
+  m.querySelector('.ctx-item:not([disabled])')?.focus();
+ }
+ function goHome(){window.farmGroup=null;active=canSee('dashboard')?'dashboard':'worker_home';render();}
+ function newRecord(){
+  const f=$q('#view form');if(!f||f.dataset.plGuard){toast('لا يوجد نموذج إضافة متاح هنا');return;}
+  f.scrollIntoView({behavior:'smooth',block:'start'});setTimeout(()=>f.querySelector('input:not([type=hidden]):not([type=file]):not([readonly]),select,textarea')?.focus(),250);
+ }
+ function sectionMenu(k,x,y,target){
+  const p=perms(k);
+  showMenu(x,y,sectionLabel(k),[
+   {icon:'📂',label:'فتح القسم',run:()=>window.farmOpenSection(k)},
+   '-',
+   ...(defs[k]?ACTIONS.map(([a,l,i])=>({icon:p[a]?'✓':'✗',label:'صلاحية '+l,disabled:true})):[])
+  ],target);
+ }
+ function recordMenu(e,tr,td){
+  const k=active,rec=(()=>{const id=$q('[data-id]',tr)?.dataset.id;return id?get(k).find(x=>String(x.id)===String(id)):null;})();
+  const p=perms(k),isAdmin=currentRole==='admin';
+  const cellEdit=td&&td.hasAttribute('data-inline-edit')||td?.querySelector?.('[data-inline-edit]');
+  const items=[];
+  const cardBtn=$q('[data-farmer-card],[data-product-card],[data-plot]',tr),reportBtn=$q('[data-report]',tr),editOrderBtn=$q('[data-edit-order]',tr),delOrderBtn=$q('[data-delete-order]',tr);
+  if(cardBtn)items.push({icon:'▣',label:'فتح البطاقة',run:()=>cardBtn.click()});
+  if(reportBtn)items.push({icon:'📄',label:'التقرير النهائي',run:()=>reportBtn.click()});
+  if(rec&&EDITABLE.includes(k)&&(isAdmin||p.update))items.push({icon:'✎',label:'تعديل السجل (كل الحقول)',run:()=>openEditModal(k,rec.id)});
+  if(editOrderBtn)items.push({icon:'✎',label:'تعديل الطلبية',run:()=>editOrderBtn.click()});
+  if(td&&td.hasAttribute('data-inline-edit'))items.push({icon:'✏️',label:'تعديل هذه الخلية سريعاً',run:()=>td.click()});
+  if(items.length)items.push('-');
+  const cellText=td?td.innerText.trim():'';
+  if(cellText)items.push({icon:'📋',label:'نسخ قيمة الخلية',run:()=>copyText(cellText)});
+  if(rec&&defs[k]){items.push({icon:'📑',label:'نسخ السجل كاملاً',run:()=>copyText(recordLines(k,rec).map(([a,b])=>a+': '+b).join('\n'))});items.push({icon:'🖨️',label:'طباعة السجل',run:()=>printRecord(k,rec)});}
+  items.push('-');
+  const del=$q('[data-id]',tr)||delOrderBtn;
+  if(del&&(isAdmin||p.delete))items.push({icon:'🗑️',label:'حذف السجل',danger:true,run:()=>del.click()});
+  if(isAdmin||p.create)items.push({icon:'➕',label:'سجل جديد',key:'Alt+N',run:newRecord});
+  items.push({icon:'🔄',label:'تحديث القائمة',run:()=>{if(typeof load==='function'&&defs[k]&&$q('#records'))load(k);else render();}});
+  showMenu(e.clientX,e.clientY,rec?(rec.name||rec.farmer||rec.product||rec.plot_name||rec.plot_code||defs[k]?.title):sectionLabel(k),items,tr);
+ }
+ function generalMenu(e){
+  const k=active,p=defs[k]?perms(k):null;
+  showMenu(e.clientX,e.clientY,sectionLabel(k)||'التسيير الفلاحي',[
+   (p&&(currentRole==='admin'||p.create))?{icon:'➕',label:'سجل جديد',key:'Alt+N',run:newRecord}:null,
+   {icon:'🏠',label:'الرئيسية',key:'Alt+H',run:goHome},
+   {icon:'↩',label:'رجوع',key:'Alt+→',run:()=>history.back()},
+   {icon:'🗄️',label:'بحث سريع في كل السجلات',key:'Ctrl+K',run:()=>document.getElementById('cabinetBtn')?.click()},
+   {icon:'🔄',label:'تحديث الصفحة الحالية',run:()=>render()},
+   '-',
+   {icon:'⌨️',label:'قائمة الاختصارات',key:'?',run:showShortcuts}
+  ]);
+ }
+ document.addEventListener('contextmenu',e=>{
+  if(typeof activeUser==='undefined'||!activeUser)return;
+  const t=e.target;if(!t||!t.closest)return;
+  if(t.closest('input,textarea,select,[contenteditable="true"],.ctx-menu,.pl-modal,#authScreen,a[href]'))return;
+  const navBtn=t.closest('#nav .nav[data-k]');
+  if(navBtn){e.preventDefault();sectionMenu(navBtn.dataset.k,e.clientX,e.clientY,navBtn);return;}
+  const grp=t.closest('#nav .nav-group[data-group]');
+  if(grp){e.preventDefault();showMenu(e.clientX,e.clientY,grp.dataset.group,[{icon:'📂',label:'فتح المجموعة',run:()=>window.farmChooseGroup(grp.dataset.group)}],grp);return;}
+  const tile=t.closest('.wh-sec[data-open-section]');
+  if(tile){e.preventDefault();sectionMenu(tile.dataset.openSection,e.clientX,e.clientY,tile);return;}
+  const tr=t.closest('#records tbody tr');
+  if(tr&&!tr.querySelector('td.empty')){e.preventDefault();recordMenu(e,tr,t.closest('td'));return;}
+  if(t.closest('#appMain')){e.preventDefault();generalMenu(e);}
+ });
+ document.addEventListener('click',e=>{if(menuEl&&!e.target.closest('.ctx-menu'))closeMenu();},true);
+ window.addEventListener('scroll',e=>{if(Date.now()-menuAt>400&&!(e.target&&e.target.closest&&e.target.closest('.ctx-menu')))closeMenu();},{passive:true,capture:true});window.addEventListener('resize',closeMenu);window.addEventListener('blur',closeMenu);
+ // تنقل بالأسهم داخل القائمة
+ document.addEventListener('keydown',e=>{
+  if(!menuEl)return;const its=[...menuEl.querySelectorAll('.ctx-item:not([disabled])')];if(!its.length)return;
+  const i=its.indexOf(document.activeElement);
+  if(e.key==='ArrowDown'){e.preventDefault();its[(i+1)%its.length].focus();}
+  else if(e.key==='ArrowUp'){e.preventDefault();its[(i-1+its.length)%its.length].focus();}
+ },true);
+
+ // ================= الاختصارات =================
+ function showShortcuts(){
+  closeModal();const o=document.createElement('div');o.className='pl-overlay';
+  const rows=[['الزر الأيمن','قائمة اختصارات على أي سجل أو قسم (ضغطة مطوّلة على الجوال)'],['Ctrl + K','بحث سريع في كل السجلات (الخزانة)'],['Alt + N','إضافة سجل جديد في القسم الحالي'],['Alt + H','الرئيسية'],['Alt + 1 … 5','فتح المجموعة رقم 1 إلى 5'],['Alt + →','رجوع'],['Ctrl + Enter','حفظ النموذج المفتوح'],['Esc','إغلاق القائمة أو النافذة'],['/','التركيز على مربع البحث'],['?','عرض هذه القائمة']];
+  o.innerHTML=`<div class="pl-modal" role="dialog" aria-modal="true" style="width:min(520px,100%)"><h3>⌨️ الاختصارات</h3><p class="sub">اختصارات تسهّل التنقل وتعديل المعلومات بسرعة.</p><div class="pl-short">${rows.map(([a,b])=>`<span class="pl-kbd">${esc(a)}</span><span>${esc(b)}</span>`).join('')}</div><div class="pl-actions"><button type="button" class="btn" id="plShortClose">إغلاق</button></div></div>`;
+  document.body.appendChild(o);o.addEventListener('mousedown',e=>{if(e.target===o)closeModal();});$q('#plShortClose',o).onclick=closeModal;$q('#plShortClose',o).focus();
+ }
+ document.addEventListener('keydown',e=>{
+  if(typeof activeUser==='undefined'||!activeUser)return;
+  if(e.key==='Escape'){closeMenu();closeModal();return;}
+  const typing=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)||e.target.isContentEditable;
+  if((e.ctrlKey||e.metaKey)&&e.code==='KeyK'){e.preventDefault();document.getElementById('cabinetBtn')?.click();return;}
+  if((e.ctrlKey||e.metaKey)&&e.key==='Enter'){const f=e.target.closest?.('form');if(f){e.preventDefault();if(f.requestSubmit)f.requestSubmit();else f.dispatchEvent(new Event('submit',{cancelable:true}));}return;}
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey){
+   if(e.code==='KeyN'){e.preventDefault();newRecord();return;}
+   if(e.code==='KeyH'){e.preventDefault();goHome();return;}
+   if(e.code==='ArrowRight'||e.code==='ArrowLeft'){e.preventDefault();history.back();return;}
+   const m=/^Digit([1-9])$/.exec(e.code);
+   if(m){const g=[...document.querySelectorAll('#nav .nav-group[data-group]')][Number(m[1])-1];if(g){e.preventDefault();g.click();}return;}
+  }
+  if(typing)return;
+  if(e.key==='?'||e.key==='F1'||e.key==='؟'){e.preventDefault();showShortcuts();return;}
+  if(e.key==='/'){const s=document.getElementById('search');if(s){e.preventDefault();s.focus();}}
+ });
+ const kbBtn=document.createElement('button');kbBtn.type='button';kbBtn.id='shortcutsBtn';kbBtn.textContent='⌨️ الاختصارات';kbBtn.onclick=showShortcuts;
+ setInterval(()=>{const bar=document.querySelector('.syncbar');if(typeof activeUser!=='undefined'&&activeUser&&bar){if(!kbBtn.isConnected)bar.appendChild(kbBtn);}else kbBtn.remove();},1500);
+ schedule();
+})();
+</script>
+
 </body></html>
