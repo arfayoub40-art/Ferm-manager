@@ -16,9 +16,15 @@ service cloud.firestore {
     }
 
     function branchIsActive(ownerId) {
+      // Legacy company accounts without branchId remain compatible.
+      // Branch-managed accounts must reference a real branch owned by this manager,
+      // and that branch must be explicitly active for every protected operation.
       return exists(userPath(ownerId))
         && (!('branchId' in get(userPath(ownerId)).data)
-          || (exists(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId))
+          || (get(userPath(ownerId)).data.branchId is string
+            && get(userPath(ownerId)).data.branchId.size() > 0
+            && exists(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId))
+            && get(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId)).data.managerUid == ownerId
             && get(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId)).data.status == 'active'));
     }
 

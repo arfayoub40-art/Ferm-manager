@@ -253,8 +253,23 @@ try {
 }catch(e){firebaseConfigured=false;console.error(e);}
 function setSyncState(message,online){const el=document.getElementById('syncState');if(el)el.innerHTML='<i class="sync-dot '+(online?'online':'')+'"></i> '+message;}
 function showAuthMessage(m){const el=document.getElementById('authMsg');if(el)el.textContent=m;}
-function stopCloudListeners(){unsubscribeCloud.forEach(fn=>{try{fn()}catch{}});unsubscribeCloud=[];}
-let companyUid=null,currentRole='blocked',currentPermissions=[];
+function stopCloudListeners(){unsubscribeCloud.forEach(fn=>{try{fn()}catch{}});unsubscribeCloud=[];if(branchStatusUnsub){try{branchStatusUnsub()}catch{}branchStatusUnsub=null;}}
+let companyUid=null,currentRole='blocked',currentPermissions=[],branchId=null,branchAccess='legacy',branchStatusUnsub=null,branchLockOverlay=null;
+function showBranchLock(message='هذا الفرع موقوف من الإدارة المركزية. لا يمكن استخدام التطبيق حتى إعادة تفعيله.') {
+ branchAccess='suspended'; document.getElementById('appMain').style.display='none'; document.getElementById('authScreen').style.display='flex';
+ showAuthMessage(message); setSyncState('الفرع موقوف — تم إيقاف الحفظ والمزامنة',false);
+}
+function showBranchActive(){if(branchAccess==='active'){const auth=document.getElementById('authScreen');if(auth&&activeUser&&activeSeasonId){auth.style.display='none';document.getElementById('appMain').style.display='block';setSyncState('الفرع نشط — المزامنة متاحة',navigator.onLine);}}}
+async function verifyBranchStatus(user,source='server'){
+ if(!branchId){branchAccess='legacy';return true;}
+ if(!navigator.onLine){branchAccess='unknown';showBranchLock('تعذر التحقق من حالة الفرع دون اتصال. اتصل بالإنترنت للتحقق قبل متابعة العمل.');return false;}
+ try{const snap=await window.firebaseDb.collection('branches').doc(branchId).get({source});const data=snap.exists?(snap.data()||{}):{};
+  if(!snap.exists||data.managerUid!==user.uid||data.status!=='active'){showBranchLock();return false;}
+  branchAccess='active';showBranchActive();return true;
+ }catch(err){branchAccess='unknown';showBranchLock('تعذر التحقق من حالة الفرع. تم إيقاف العمليات احتياطياً حتى استعادة الاتصال والتحقق.');return false;}
+}
+function watchBranchStatus(user){if(!branchId)return;const ref=window.firebaseDb.collection('branches').doc(branchId);branchStatusUnsub=ref.onSnapshot(snap=>{const d=snap.exists?(snap.data()||{}):{};if(!snap.exists||d.managerUid!==user.uid||d.status!=='active')showBranchLock();else{branchAccess='active';showBranchActive();}},()=>{branchAccess='unknown';showBranchLock('تعذر متابعة حالة الفرع. أوقف التطبيق العمليات حتى التحقق من الحالة.');});}
+
 
 let activeSeasonId=null, activeSeasonName='', activeSeasonLegacy=false;
 function getSeasonCollectionsRef(){
@@ -282,6 +297,7 @@ async function chooseFarmSeason(user,force=false){
     items.forEach(d=>{const data=d.data()||{};const b=document.createElement('button');b.className='secondary';b.style.cssText='width:100%;text-align:right;background:#edf5ef;color:#294f3b;border:1px solid #cbd8ce;border-radius:10px;padding:12px;font:inherit;cursor:pointer';b.textContent=data.name||'موسم بدون اسم';b.onclick=()=>{activeSeasonId=d.id;activeSeasonName=data.name||'';activeSeasonLegacy=data.legacyData===true;localStorage.setItem('farm_active_season_'+companyUid,d.id);overlay.remove();resolve(d.id);};list.appendChild(b);});
     overlay.querySelector('#createSeason').onclick=async()=>{
       const name=overlay.querySelector('#seasonName').value.trim(),crop=overlay.querySelector('#seasonCrop').value,btn=overlay.querySelector('#createSeason');
+      if(branchId&&branchAccess!=='active'){msg.textContent='هذا الفرع موقوف أو لم يتم التحقق من حالته.';return;}
       if(!name){msg.textContent='اكتب اسم الموسم أولاً.';return;}
       btn.disabled=true;msg.textContent='جارٍ إنشاء الموسم...';
       try{
@@ -305,6 +321,7 @@ function addSeasonSwitchButton(){
   r.onclick=async()=>{
     const name=(prompt('اسم الموسم الجديد',activeSeasonName)||'').trim();
     if(!name||name===activeSeasonName)return;
+    if(branchId&&branchAccess!=='active'){alert('هذا الفرع موقوف أو لم يتم التحقق من حالته.');return;}
     if(!navigator.onLine){alert('تعديل اسم الموسم يحتاج إلى اتصال بالإنترنت.');return;}
     r.disabled=true;
     try{await window.firebaseDb.collection('users').doc(companyUid).collection('seasons').doc(activeSeasonId).update({name});activeSeasonName=name;b.textContent='الموسم: '+name;}
@@ -315,7 +332,7 @@ function addSeasonSwitchButton(){
 }
 
 async function startCloudListeners(user){
-  stopCloudListeners(); activeUser=user; cloudReady=false;
+  stopCloudListeners(); branchId=null; branchAccess='legacy'; activeUser=user; cloudReady=false;
   showAuthMessage('تم تسجيل الدخول بنجاح، جارٍ التحقق من صلاحيات الحساب...');
   setSyncState('جارٍ التحقق من الحساب...',false);
   try{
@@ -350,7 +367,7 @@ async function startCloudListeners(user){
       const rawRole=String(m.role).trim();
       // توحيد تسميات المدير القديمة والجديدة حتى تعمل واجهة RBAC بشكل صحيح.
       const normalizedRole=(['admin','مسؤول','مدير','مدير الشركة'].includes(rawRole))?'admin':rawRole;
-      companyUid=m.ownerUid; currentRole=normalizedRole;
+      companyUid=m.ownerUid; currentRole=normalizedRole; branchId=String(m.branchId||'').trim()||null;
       currentPermissions=Array.isArray(m.permissions)?m.permissions:[];
     }else{
       // توافق آمن مع حساب مالك الشركة القديم: نتحقق من وثيقة المستخدم الذاتية
@@ -365,7 +382,7 @@ async function startCloudListeners(user){
       }
       const ownRole=String(ownProfile?.role||'').trim();
       if(ownProfile && ['admin','مسؤول','مدير','مدير الشركة'].includes(ownRole)){
-        companyUid=user.uid; currentRole='admin'; currentPermissions=[];
+        companyUid=user.uid; currentRole='admin'; branchId=String(ownProfile.branchId||'').trim()||null; currentPermissions=[];
       }else{
         // رفض آمن: لا تمنح العضوية تلقائياً إذا لم توجد وثيقة دليل أو ملف مالك إداري.
         companyUid=null; currentRole='blocked'; currentPermissions=[];
@@ -397,6 +414,8 @@ async function startCloudListeners(user){
   }
 
 
+  // التحقق من حالة الفرع من الخادم قبل فتح أي قسم أو تحميل الموسم.
+  if(branchId){if(!await verifyBranchStatus(user,'server'))return;watchBranchStatus(user);}
   // اختيار الموسم قبل فتح الواجهة الرئيسية
   activeSeasonId = await chooseFarmSeason(user);
   if(!activeSeasonId) return;
@@ -544,6 +563,7 @@ function savePendingSync(k,next,previous=[]){
 }
 async function flushPendingSync(){
  if(!activeUser||!window.firebaseDb||!navigator.onLine||window.__farmFlushing||!companyUid||!activeSeasonId)return;
+ if(branchId&&(!await verifyBranchStatus(activeUser,'server')))return;
  window.__farmFlushing=true;
  try{
   const key='farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy'),q=JSON.parse(localStorage.getItem(key)||'{}');let conflictCount=0;
@@ -607,8 +627,11 @@ async function flushPendingSync(){
  }catch(e){console.warn('إعادة المزامنة',e);setSyncState('بعض العمليات ما زالت بانتظار المزامنة: '+(e.code||e.message||'خطأ'),false);}
  finally{window.__farmFlushing=false;}
 }
-window.addEventListener('online',()=>setTimeout(flushPendingSync,1200));
+window.addEventListener('online',async()=>{if(branchId&&activeUser){if(await verifyBranchStatus(activeUser,'server'))setTimeout(flushPendingSync,1200);}else setTimeout(flushPendingSync,1200);});
+setInterval(()=>{if(activeUser&&branchId&&navigator.onLine)verifyBranchStatus(activeUser,'server');},15000);
 function put(k,a,options={}){
+ if(activeUser&&branchId&&branchAccess!=='active'){setSyncState('تم رفض العملية: الفرع موقوف أو تعذر التحقق من حالته',false);return Promise.resolve(false);}
+ if(activeUser&&branchId&&!navigator.onLine){branchAccess='unknown';setSyncState('لا يمكن تعديل البيانات دون اتصال قبل التحقق من حالة الفرع',false);return Promise.resolve(false);}
  const previous=get(k),input=Array.isArray(a)?a:[],protectedCollection=['land_plots','field_visits'].includes(k);
  const explicitDeleteIds=new Set((Array.isArray(options.deleteIds)?options.deleteIds:[]).map(String));
  // في سجل القطع والزيارات، القائمة الناقصة لا تعني الحذف. لا يُحذف إلا
@@ -632,7 +655,7 @@ function put(k,a,options={}){
   }
   for(const old of previous)if(!after.has(String(old.id))&&(!protectedCollection||explicitDeleteIds.has(String(old.id)))){const ref=col.doc(String(old.id)),knownStamp=Number(old._syncUpdatedAt)||0;jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists)return;const remoteData=remote.data()||{},remoteStamp=Number(remoteData._syncUpdatedAt)||0;if(remoteStamp!==knownStamp)throw new Error('sync-conflict');if(protectedCollection)tx.set(ref,{...remoteData,id:String(old.id),_deleted:true,_deletedAt:new Date().toISOString(),_deletedBy:activeUser?.uid||null,_syncUpdatedAt:stamp});else tx.delete(ref);}));audit('delete',null,old);}
   if(k==='products')previous.filter(x=>!after.has(String(x.id))).forEach(product=>productImagesCache.filter(im=>im.productId===product.id).forEach(im=>{const ref=col.doc(String(im.id)),knownStamp=Number(im._syncUpdatedAt)||0;jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists)return;const remoteStamp=Number((remote.data()||{})._syncUpdatedAt)||0;if(remoteStamp!==knownStamp)throw new Error('sync-conflict');tx.delete(ref);}));}));
-  return Promise.all(jobs).then(async()=>{if(auditRecords.length){try{const ref=auditRef();await Promise.all(auditRecords.map(log=>ref.doc(log.id).set(log)));}catch(auditError){console.error('تعذر تسجيل بعض أحداث التدقيق',auditError);try{const auditKey='farm_pending_audit_'+(companyUid||'local');const pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}setSyncState('تم حفظ البيانات ومزامنتها؛ توجد أحداث تدقيق بانتظار المزامنة',false);}}return true;}).catch(e=>{console.error('Firestore save '+k,e);if(!options.skipQueue){savePendingSync(k,next,previous);if(protectedCollection&&explicitDeleteIds.size){farmCache[k]=get(k).filter(row=>!explicitDeleteIds.has(String(row.id)));cacheLocal(k,farmCache[k]);}if(auditRecords.length){try{const auditKey='farm_pending_audit_'+(companyUid||'local'),pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}}}setSyncState('تعذرت المزامنة — حُفظت التغييرات محلياً وستُعاد محاولة إرسال السجلات المتغيرة فقط',false);return false});
+  return Promise.all(jobs).then(async()=>{if(auditRecords.length){try{const ref=auditRef();await Promise.all(auditRecords.map(log=>ref.doc(log.id).set(log)));}catch(auditError){console.error('تعذر تسجيل بعض أحداث التدقيق',auditError);try{const auditKey='farm_pending_audit_'+(companyUid||'local');const pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}setSyncState('تم حفظ البيانات ومزامنتها؛ توجد أحداث تدقيق بانتظار المزامنة',false);}}return true;}).catch(e=>{console.error('Firestore save '+k,e);if(e&&e.code==='permission-denied'){farmCache[k]=previous;cacheLocal(k,previous);if(branchId){branchAccess='suspended';showBranchLock();}setSyncState('رفض Firestore العملية — لم تُحفظ محلياً ولم تُضف إلى قائمة المزامنة',false);return false;}if(!options.skipQueue){savePendingSync(k,next,previous);if(protectedCollection&&explicitDeleteIds.size){farmCache[k]=get(k).filter(row=>!explicitDeleteIds.has(String(row.id)));cacheLocal(k,farmCache[k]);}if(auditRecords.length){try{const auditKey='farm_pending_audit_'+(companyUid||'local'),pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}}}setSyncState('تعذرت المزامنة — حُفظت التغييرات محلياً وستُعاد محاولة إرسال السجلات المتغيرة فقط',false);return false});
  }
  return Promise.resolve(true);
 }
@@ -2108,7 +2131,7 @@ window.addEventListener('focus',()=>{const last=Number(localStorage.getItem('far
  for(const item of [['field_visits','سجل الزيارات'],['land_plots','سجل القطع'],['fertilizer_program','برنامج التسميد'],['fertilizer_archive','أرشيف التسميد']])if(!names.some(n=>n[0]===item[0]))names.push(item);
  const baseCanSee=canSee;canSee=function(k){return baseCanSee(k)||(k==='field_visits'&&baseCanSee('engineer_space'));};
  if(activeUser)render();
- setInterval(()=>{if(activeUser){refresh();organize();}else{btn.remove();document.getElementById('syncPanel')?.remove();}},700);
+ setInterval(()=>{if(activeUser){refresh();organize();}else{btn.remove();document.getElementById('syncPanel')?.remove();}},5000);
  const r=render;render=function(){const out=r.apply(this,arguments);organize(true);return out;};
 })();
 </script>
@@ -2152,7 +2175,7 @@ window.addEventListener('focus',()=>{const last=Number(localStorage.getItem('far
   o.append(x,i,list);document.body.appendChild(o);i.focus();
  }
  const btn=document.createElement('button');btn.type='button';btn.id='cabinetBtn';btn.textContent='🗄️ الخزانة';btn.onclick=show;
- setInterval(()=>{const bar=document.querySelector('.syncbar');if(activeUser&&bar){if(!btn.isConnected)bar.prepend(btn);}else{btn.remove();close();}},700);
+ setInterval(()=>{const bar=document.querySelector('.syncbar');if(activeUser&&bar){if(!btn.isConnected)bar.prepend(btn);}else{btn.remove();close();}},5000);
 })();
 </script>
 </body></html>
