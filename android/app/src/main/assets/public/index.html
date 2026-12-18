@@ -254,7 +254,7 @@ try {
 function setSyncState(message,online){const el=document.getElementById('syncState');if(el)el.innerHTML='<i class="sync-dot '+(online?'online':'')+'"></i> '+message;}
 function showAuthMessage(m){const el=document.getElementById('authMsg');if(el)el.textContent=m;}
 function stopCloudListeners(){unsubscribeCloud.forEach(fn=>{try{fn()}catch{}});unsubscribeCloud=[];if(branchStatusUnsub){try{branchStatusUnsub()}catch{}branchStatusUnsub=null;}}
-let companyUid=null,currentRole='blocked',currentPermissions=[],branchId=null,branchAccess='legacy',branchStatusUnsub=null,branchLockOverlay=null;
+let companyUid=null,currentRole='blocked',currentPermissions=[],currentAccess={},branchId=null,branchAccess='legacy',branchStatusUnsub=null,branchLockOverlay=null;
 function showBranchLock(message='هذا الفرع موقوف من الإدارة المركزية. لا يمكن استخدام التطبيق حتى إعادة تفعيله.') {
  branchAccess='suspended'; document.getElementById('appMain').style.display='none'; document.getElementById('authScreen').style.display='flex';
  showAuthMessage(message); setSyncState('الفرع موقوف — تم إيقاف الحفظ والمزامنة',false);
@@ -368,7 +368,7 @@ async function startCloudListeners(user){
       // توحيد تسميات المدير القديمة والجديدة حتى تعمل واجهة RBAC بشكل صحيح.
       const normalizedRole=(['admin','مسؤول','مدير','مدير الشركة'].includes(rawRole))?'admin':rawRole;
       companyUid=m.ownerUid; currentRole=normalizedRole; branchId=String(m.branchId||'').trim()||null;
-      currentPermissions=Array.isArray(m.permissions)?m.permissions:[];
+      currentPermissions=Array.isArray(m.permissions)?m.permissions:[]; currentAccess=(m.access&&typeof m.access==='object')?m.access:{};
     }else{
       // توافق آمن مع حساب مالك الشركة القديم: نتحقق من وثيقة المستخدم الذاتية
       // ولا نمنح المدير إلا إذا كان role محفوظاً صراحةً كإحدى تسميات المدير.
@@ -382,10 +382,10 @@ async function startCloudListeners(user){
       }
       const ownRole=String(ownProfile?.role||'').trim();
       if(ownProfile && ['admin','مسؤول','مدير','مدير الشركة'].includes(ownRole)){
-        companyUid=user.uid; currentRole='admin'; branchId=String(ownProfile.branchId||'').trim()||null; currentPermissions=[];
+        companyUid=user.uid; currentRole='admin'; branchId=String(ownProfile.branchId||'').trim()||null; currentPermissions=[]; currentAccess={};
       }else{
         // رفض آمن: لا تمنح العضوية تلقائياً إذا لم توجد وثيقة دليل أو ملف مالك إداري.
-        companyUid=null; currentRole='blocked'; currentPermissions=[];
+        companyUid=null; currentRole='blocked'; currentPermissions=[]; currentAccess={};
         showAuthMessage('تعذر العثور على عضوية هذا الحساب في team_directory، ولم يُعثر على ملف مالك بصلاحية مدير في users. لا تغيّر قواعد الحماية؛ يلزم فحص وثائق الحساب.');
         setSyncState('الحساب غير مسجل في دليل الصلاحيات',false);
         document.getElementById('authScreen').style.display='flex';
@@ -395,7 +395,7 @@ async function startCloudListeners(user){
     }
   }catch(e){
     console.error('تعذر التحقق من صلاحيات المستخدم',e);
-    companyUid=null; currentRole='blocked'; currentPermissions=[];
+    companyUid=null; currentRole='blocked'; currentPermissions=[]; currentAccess={};
     const msg=e.message==='membership-timeout'
       ? 'تأخر الاتصال بقاعدة البيانات أثناء التحقق من الصلاحيات. تحقق من الإنترنت وقواعد Firestore ثم أعد المحاولة.'
       : e.message==='membership-invalid'
@@ -526,7 +526,7 @@ function startApp(){
       showAuthMessage('تم تسجيل الدخول، جارٍ تجهيز بيانات الشركة...');
       startCloudListeners(user).catch(e=>{console.error('تهيئة التطبيق بعد تسجيل الدخول',e);showAuthMessage('تم تسجيل الدخول لكن تعذر تشغيل التطبيق: '+(e.message||'خطأ غير معروف'));});
     }else{
-      stopCloudListeners();['seasonSwitchBtn','seasonRenameBtn','centralAdminBtn'].forEach(i=>document.getElementById(i)?.remove());Object.keys(farmCache).forEach(k=>delete farmCache[k]);productImagesCache.splice(0);activeUser=null;companyUid=null;currentRole='blocked';currentPermissions=[];
+      stopCloudListeners();['seasonSwitchBtn','seasonRenameBtn','centralAdminBtn'].forEach(i=>document.getElementById(i)?.remove());Object.keys(farmCache).forEach(k=>delete farmCache[k]);productImagesCache.splice(0);activeUser=null;companyUid=null;currentRole='blocked';currentPermissions=[];currentAccess={};
       document.getElementById('authScreen').style.display='flex';
       document.getElementById('appMain').style.display='none';
       document.getElementById('userEmail').textContent='';
@@ -549,6 +549,12 @@ function savePendingSync(k,next,previous=[]){
   const key='farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy');
   const q=JSON.parse(localStorage.getItem(key)||'{}'),existing=q[k]||{};
   const before=new Map(previous.map(x=>[String(x.id),x])),after=new Map(next.map(x=>[String(x.id),x]));
+ if(activeUser&&currentRole!=='admin'){
+  const needs={create:next.some(row=>!before.has(String(row.id))),update:next.some(row=>{const old=before.get(String(row.id));return old&&JSON.stringify(old)!==JSON.stringify(row);}),delete:previous.some(row=>!after.has(String(row.id))&&(!protectedCollection||explicitDeleteIds.has(String(row.id))))};
+  const denied=Object.keys(needs).filter(action=>needs[action]&&!canDoAction(k,action));
+  if(denied.length){setSyncState('لا تملك صلاحية '+denied.map(x=>({create:'الإضافة',update:'التعديل',delete:'الحذف'}[x])).join(' و')+' في هذا القسم',false);return Promise.resolve(false);}
+ }
+
   const ops=new Map((Array.isArray(existing.ops)?existing.ops:[]).map(op=>[String(op.id),op]));
   const stamp=Date.now()*1000+Math.floor(Math.random()*1000);
   for(const [recordId,row] of after){
@@ -629,6 +635,8 @@ async function flushPendingSync(){
 }
 window.addEventListener('online',async()=>{if(branchId&&activeUser){if(await verifyBranchStatus(activeUser,'server'))setTimeout(flushPendingSync,1200);}else setTimeout(flushPendingSync,1200);});
 setInterval(()=>{if(activeUser&&branchId&&navigator.onLine)verifyBranchStatus(activeUser,'server');},15000);
+function permissionCollectionKey(k){return ({engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders'})[k]||k;}
+function canDoAction(k,action){if(currentRole==='admin')return true;const access=currentAccess&&currentAccess[permissionCollectionKey(k)];return !!(access&&access[action]===true);}
 function put(k,a,options={}){
  if(activeUser&&branchId&&branchAccess!=='active'){setSyncState('تم رفض العملية: الفرع موقوف أو تعذر التحقق من حالته',false);return Promise.resolve(false);}
  if(activeUser&&branchId&&!navigator.onLine){branchAccess='unknown';setSyncState('لا يمكن تعديل البيانات دون اتصال قبل التحقق من حالة الفرع',false);return Promise.resolve(false);}
@@ -643,6 +651,12 @@ function put(k,a,options={}){
   next=[...input,...retained];
  }
  const before=new Map(previous.map(x=>[String(x.id),x])),after=new Map(next.map(x=>[String(x.id),x]));
+ if(activeUser&&currentRole!=='admin'){
+  const needs={create:next.some(row=>!before.has(String(row.id))),update:next.some(row=>{const old=before.get(String(row.id));return old&&JSON.stringify(old)!==JSON.stringify(row);}),delete:previous.some(row=>!after.has(String(row.id))&&(!protectedCollection||explicitDeleteIds.has(String(row.id))))};
+  const denied=Object.keys(needs).filter(action=>needs[action]&&!canDoAction(k,action));
+  if(denied.length){setSyncState('لا تملك صلاحية '+denied.map(x=>({create:'الإضافة',update:'التعديل',delete:'الحذف'}[x])).join(' و')+' في هذا القسم',false);return Promise.resolve(false);}
+ }
+
  farmCache[k]=next;cacheLocal(k,next);
  if(activeUser&&window.firebaseDb){
   if(!navigator.onLine){savePendingSync(k,next,previous);setSyncState('دون اتصال — حُفظت التغييرات محلياً وبانتظار المزامنة',false);return Promise.resolve(false);}
@@ -875,99 +889,43 @@ async function centralAdminView(){
 }
 
 async function teamUsersView(){
- const modules=[['dashboard','لوحة التحكم'],['farmers','الفلاحون'],['land_plots','سجل القطع'],['farmer_files','ملفات الفلاحين'],['products','المنتجات والمخزون'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['field_visits','المتابعة الفلاحية'],['engineer_space','فضاء المهندس'],['fertilizer_program','برنامج التسميد'],['fertilizer_archive','أرشيف برامج التسميد'],['pv_archive','أرشيف محاضر PV'],['tracking','متابعة الطلبات'],['farmer_search','البحث عن فلاح'],['backup','النسخ الاحتياطي'],['settings','الإعدادات']];
- const db=window.firebaseDb, owner=companyUid||activeUser.uid, dir=db.collection('team_directory'), rolesRef=db.collection('users').doc(owner).collection('roles');
- $('view').innerHTML=`<div class="panel"><h2>👥 إدارة المستخدمين والمناصب</h2><p class="hint">يمكنك استعمال المناصب الافتراضية أو إنشاء منصب جديد وتحديد صلاحيات القراءة والكتابة لكل قسم.</p>
- <form id="teamForm"><div class="form">
- <div class="field"><label>اسم العامل</label><input id="teamName" required></div>
- <div class="field"><label>البريد الإلكتروني</label><input id="teamEmail" type="email" required></div>
- <div class="field"><label>كلمة المرور المؤقتة (6 أحرف على الأقل)</label><input id="teamPassword" type="password" minlength="6" required></div>
- <div class="field"><label>المنصب</label><select id="teamRole"><option value="field">المتابعة الميدانية</option><option value="files">ملفات الشركة</option><option value="warehouse">مسؤول المخزن</option><option value="worker">صلاحيات مخصصة</option></select></div>
- </div><h3>الأقسام المسموح بها</h3><div class="form" id="permissionChoices">${modules.map(([k,t])=>`<label style="display:flex;gap:7px;align-items:center"><input type="checkbox" value="${k}" style="width:auto"> ${t}</label>`).join('')}</div>
- <p class="hint">تحدد هذه القائمة الأقسام التي يستطيع الموظف رؤيتها. صلاحيات الكتابة للمناصب المخصصة تضبط عند إنشاء المنصب.</p>
- <button class="btn" type="submit">إنشاء حساب العامل</button><p id="teamMsg" class="hint"></p></form></div>
- <div class="panel"><h2>🧩 إضافة منصب جديد</h2><form id="roleForm"><div class="form"><div class="field"><label>اسم المنصب</label><input id="newRoleName" required maxlength="60" placeholder="مثلاً: مسؤول المبيعات"></div><div class="field"><label>معرّف داخلي</label><input id="newRoleId" required maxlength="40" pattern="[a-zA-Z][a-zA-Z0-9_-]*" placeholder="sales_manager"></div></div>
- <h3>الأقسام المسموح بها</h3><p class="hint">اختيار القسم يمنح المنصب صلاحية الاطلاع والإضافة والتعديل والحذف داخله. إزالة الاختيار تلغي هذه الصلاحيات.</p><div class="form" id="roleSectionChoices">${modules.map(([k,t])=>`<label style="display:flex;gap:7px;align-items:center"><input type="checkbox" value="${k}" style="width:auto"> ${t}</label>`).join('')}</div>
- <button class="btn" type="submit">حفظ المنصب</button><p id="roleMsg" class="hint"></p></form><div id="rolesList" class="tablewrap"></div></div>
- <div class="panel"><h2>حسابات العمال المسجلة</h2><div id="teamList" class="tablewrap">جارٍ تحميل الحسابات...</div></div>`;
- let customRoles=[];
- const roleSelect=$('teamRole');
- const refreshRoles=async()=>{
-   const snap=await rolesRef.get();customRoles=snap.docs.map(d=>({id:d.id,...d.data()}));
-   // Reconcile older directory documents with custom-role active state. This is a
-   // one-time write per changed membership and closes the legacy diagnosis permission gap.
-   const members=await db.collection('users').doc(owner).collection('team_users').get();
-   const pending=[];
-   for(const member of members.docs){
-    const item=member.data()||{},custom=customRoles.find(r=>r.id===item.role),email=String(item.email||'').trim().toLowerCase();
-    if(!custom||!email)continue;
-    const ref=dir.doc(encodeURIComponent(email));let directorySnap;
-    try{directorySnap=await ref.get();}catch(err){if(err&&err.code==='permission-denied')continue;throw err;}
-    const active=custom.active!==false;
-    if(!directorySnap.exists||(directorySnap.data()||{}).active!==active){
-     pending.push({ref,active,member:{uid:member.id,ownerUid:owner,role:item.role,roleLabel:item.roleLabel||custom.name||item.role,permissions:Array.isArray(item.permissions)?item.permissions:[]}});
-    }
-   }
-   for(let i=0;i<pending.length;i+=450){const batch=db.batch();pending.slice(i,i+450).forEach(x=>batch.set(x.ref,{...x.member,active:x.active},{merge:true}));await batch.commit();}
-   roleSelect.innerHTML=`<option value="field">المتابعة الميدانية</option><option value="files">ملفات الشركة</option><option value="warehouse">مسؤول المخزن</option><option value="worker">صلاحيات مخصصة</option>${customRoles.filter(x=>x.active!==false).map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}`;
-   $('rolesList').innerHTML=`<table><thead><tr><th>المنصب</th><th>قراءة</th><th>كتابة</th><th>الحالة</th><th></th></tr></thead><tbody>${customRoles.map(x=>`<tr><td>${esc(x.name)}</td><td>${(x.readPermissions||[]).length}</td><td>${(x.writePermissions||[]).length}</td><td>${x.active===false?'موقوف':'نشط'}</td><td><button class="btn light" data-role-toggle="${esc(x.id)}" data-active="${x.active===false?'true':'false'}">${x.active===false?'تفعيل':'إيقاف'}</button></td></tr>`).join('')||'<tr><td colspan="5">لم تتم إضافة مناصب مخصصة بعد.</td></tr>'}</tbody></table>`;
-   $('rolesList').querySelectorAll('[data-role-toggle]').forEach(btn=>btn.onclick=async()=>{
-    const roleId=btn.dataset.roleToggle,active=btn.dataset.active==='true';
-    try{
-     // Read members first, then commit role state and all directory mirrors atomically.
-     const members=await db.collection('users').doc(owner).collection('team_users').where('role','==',roleId).get();
-     const targets=members.docs.map(member=>String(member.data().email||'').trim().toLowerCase()).filter(Boolean);
-     if(targets.length>499)throw new Error('عدد أعضاء المنصب يتجاوز حد العملية الآمنة؛ قسّم عملية التفعيل على دفعات بعد مراجعة خاصة.');
-     const batch=db.batch();
-     batch.update(rolesRef.doc(roleId),{active,updatedAt:new Date().toISOString()});
-     targets.forEach(email=>batch.set(dir.doc(encodeURIComponent(email)),{active},{merge:true}));
-     await batch.commit();
-     await refreshRoles();
-    }catch(e){alert('تم تحديث حالة المنصب أو تعذر مزامنة عضوياته: '+e.message+'؛ راجع حالة العامل قبل الاعتماد.');}
-   });
- };
- roleSelect.onchange=()=>{
-   const preset=window.FARM_RBAC?.ROLE_PRESETS[roleSelect.value];
-   const custom=customRoles.find(x=>x.id===roleSelect.value);
-   const selected=preset?.permissions||custom?.uiPermissions||custom?.readPermissions||[];
-   document.querySelectorAll('#permissionChoices input').forEach(c=>{c.checked=selected.includes(c.value);});
-   document.querySelectorAll('#roleSectionChoices input').forEach(c=>{c.checked=(custom?.uiPermissions||custom?.readPermissions||[]).includes(c.value);});
- };
- $('roleForm').onsubmit=async e=>{
-   e.preventDefault();const msg=$('roleMsg'),id=$('newRoleId').value.trim(),name=$('newRoleName').value.trim();
-   const selectedSections=[...document.querySelectorAll('#roleSectionChoices input:checked')].map(x=>x.value);
-   if(!selectedSections.length){msg.textContent='اختر قسماً واحداً على الأقل.';return;}
-   if(['admin','field','files','warehouse','worker','engineer'].includes(id)){msg.textContent='هذا المعرّف محجوز لمنصب افتراضي.';return;}
-   const collectionMap={fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',engineer_space:'field_visits',farmer_search:'farmers',tracking:'orders'};
-   const toCollections=list=>[...new Set(list.map(x=>collectionMap[x]||x).filter(x=>['farmers','land_plots','farmer_files','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records','admin_forms'].includes(x)))];
-   const firestoreRead=toCollections(selectedSections),firestoreWrite=firestoreRead;
-   try{await rolesRef.doc(id).set({name,readPermissions:firestoreRead,writePermissions:firestoreWrite,uiPermissions:selectedSections,active:true,createdAt:new Date().toISOString(),createdBy:activeUser.uid},{merge:false});msg.textContent='تم حفظ المنصب بصلاحيات موحدة.';$('roleForm').reset();await refreshRoles();}
-   catch(err){msg.textContent='تعذر حفظ المنصب: '+err.message;}
- };
- const list=async()=>{
-  try{const snap=await db.collection('users').doc(owner).collection('team_users').get();
-   $('teamList').innerHTML=`<table><thead><tr><th>العامل</th><th>البريد</th><th>المنصب</th><th>الأقسام</th><th></th></tr></thead><tbody>${snap.docs.map(d=>{const x=d.data();return `<tr><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.roleLabel)}</td><td>${(x.permissions||[]).length} أقسام</td><td><button class="btn red" data-remove="${d.id}" data-email="${encodeURIComponent(x.email||'')}">إلغاء الصلاحيات</button></td></tr>`}).join('')||'<tr><td colspan="5" class="empty">لم تتم إضافة عمال بعد</td></tr>'}</tbody></table>`;
-   $('teamList').querySelectorAll('[data-remove]').forEach(btn=>btn.onclick=async()=>{if(!confirm('إلغاء ربط هذا العامل؟ لن يُحذف حساب تسجيل الدخول نفسه.'))return;try{await db.collection('users').doc(owner).collection('team_users').doc(btn.dataset.remove).delete();await dir.doc(encodeURIComponent(decodeURIComponent(btn.dataset.email).toLowerCase())).delete();list();}catch(e){alert('تعذر إلغاء الصلاحية: '+e.message);}});
-  }catch(e){$('teamList').textContent='تعذر تحميل المستخدمين: '+e.message;}
- };
- $('teamForm').onsubmit=async e=>{
-  e.preventDefault();const msg=$('teamMsg'),email=$('teamEmail').value.trim().toLowerCase(),name=$('teamName').value.trim(),password=$('teamPassword').value,role=roleSelect.value;
-  const selected=[...document.querySelectorAll('#permissionChoices input:checked')].map(x=>x.value);
-  const custom=customRoles.find(x=>x.id===role);
-  const permissions=custom?(custom.uiPermissions||custom.readPermissions||[]):selected;
-  if(!permissions.length){msg.textContent='اختر قسماً واحداً على الأقل.';return;}
-  if(custom&&custom.active===false){msg.textContent='هذا المنصب موقوف ولا يمكن تعيينه.';return;}
-  msg.textContent='جارٍ إنشاء الحساب...';let secondary=null;
-  try{
-   secondary=firebase.initializeApp(firebaseConfig,'teamCreator_'+Date.now());
-   const cred=await secondary.auth().createUserWithEmailAndPassword(email,password),uid=cred.user.uid;
-   const roleLabel=custom?custom.name:(window.FARM_RBAC?.roleLabel(role)||'عامل مخصص');
-   await db.collection('users').doc(owner).collection('team_users').doc(uid).set({uid,name,email,role,roleLabel,permissions,createdAt:new Date().toISOString()});
-   await dir.doc(encodeURIComponent(email)).set({uid,ownerUid:owner,role,roleLabel,permissions,active:true});
-   await secondary.auth().signOut();await secondary.delete();$('teamForm').reset();msg.textContent='تم إنشاء الحساب وربطه بالفرع. سلّم بيانات الدخول للموظف بطريقة آمنة.';list();roleSelect.dispatchEvent(new Event('change'));
-  }catch(err){if(secondary){try{await secondary.delete()}catch{}}msg.textContent=authError(err)+' — قد تحتاج إلى نشر قواعد Firestore المطورة أولاً.';}
- };
- await refreshRoles();roleSelect.dispatchEvent(new Event('change'));list();
+ const modules=[
+  ['dashboard','لوحة التحكم','عام'],['farmers','الفلاحون','الفلاحون والأراضي'],['land_plots','سجل القطع الأرضية','الفلاحون والأراضي'],['farmer_files','ملفات الفلاحين','الفلاحون والأراضي'],
+  ['field_visits','المتابعة الفلاحية','المتابعة'],['engineer_space','فضاء المهندس','المتابعة'],['tracking','متابعة الطلبات','المتابعة'],['farmer_search','البحث عن فلاح','المتابعة'],['fertilizer_program','برنامج التسميد','المتابعة'],['fertilizer_archive','أرشيف برامج التسميد','المتابعة'],['pv_archive','أرشيف محاضر PV','المتابعة'],
+  ['products','المنتجات والمخزون','المخزن والطلبيات'],['orders','الطلبيات','المخزن والطلبيات'],['order_lines','تفاصيل الطلبيات','المخزن والطلبيات'],['entries','دخول المخزن','المخزن والطلبيات'],['exits','التحويلات','المخزن والطلبيات'],['distributions','التوزيعات','المخزن والطلبيات'],
+  ['backup','النسخ الاحتياطي','الإدارة'],['settings','الإعدادات','الإدارة'],['admin_forms','النماذج الإدارية','الإدارة']
+ ];
+ const db=window.firebaseDb,owner=companyUid||activeUser.uid,dir=db.collection('team_directory'),membersRef=db.collection('users').doc(owner).collection('team_users');
+ const collectionMap={engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders',orders:'orders'};
+ const roleDefaults={field:['farmers','land_plots','field_visits','engineer_space','tracking','farmer_search','fertilizer_program','fertilizer_archive','pv_archive'],files:['farmers','farmer_files'],warehouse:['products','orders','order_lines','entries','exits','distributions','tracking'],worker:[]};
+ const roleLabels={field:'المتابعة الميدانية',files:'ملفات الشركة',warehouse:'مسؤول المخزن',worker:'صلاحيات مخصصة'};
+ const actionLabels={read:'عرض',create:'إضافة',update:'تعديل',delete:'حذف'};
+ const defaultAccess=()=>({read:true,create:true,update:true,delete:true});
+ let editingUid=null;
+ $('view').innerHTML=`<div class="panel"><h2>👥 المستخدمون والصلاحيات</h2><p class="hint">اختر منصب العامل لتحديد مجموعته الأساسية، ثم أضف أو أزل الأقسام الإضافية. يمكنك ضبط العرض والإضافة والتعديل والحذف لكل قسم بصورة مستقلة. تبقى المناصب الأربعة ثابتة.</p>
+ <form id="teamForm"><div class="form"><div class="field"><label>اسم العامل</label><input id="teamName" required maxlength="100"></div><div class="field"><label>البريد الإلكتروني</label><input id="teamEmail" type="email" required></div><div class="field"><label>كلمة المرور <span id="passwordHint">(6 أحرف على الأقل)</span></label><input id="teamPassword" type="password" minlength="6"></div><div class="field"><label>المنصب</label><select id="teamRole"><option value="field">المتابعة الميدانية</option><option value="files">ملفات الشركة</option><option value="warehouse">مسؤول المخزن</option><option value="worker">صلاحيات مخصصة</option></select></div></div>
+ <h3>المجموعات والأقسام</h3><p class="hint">تُحدد المجموعة الأساسية تلقائياً حسب المنصب. يمكنك إضافة أقسام أخرى للعامل دون تغيير منصبه.</p><div id="permissionGroups"></div><div class="toolbar"><button class="btn" type="submit" id="teamSubmit">إنشاء حساب العامل</button><button class="btn light" type="button" id="teamCancel" style="display:none">إلغاء التعديل</button></div><p id="teamMsg" class="hint" aria-live="polite"></p></form></div>
+ <div class="panel"><h2>حسابات العمال</h2><p class="hint">يمكنك إعادة تهيئة قائمة العمال القديمة مع الاحتفاظ بحساب مدير الفرع وحساب المدير المركزي وبيانات العمل.</p><div class="toolbar"><button class="btn red" type="button" id="cleanupOldWorkers">إزالة عضويات العمال والمناصب القديمة</button></div><div id="teamList" class="tablewrap">جارٍ تحميل الحسابات...</div><p class="hint">هذه العملية تزيل عضويات العامل ودليل صلاحياته والمناصب المخصصة القديمة من Firestore، لكنها لا تحذف هوية Firebase Authentication نفسها؛ ذلك يتطلب صلاحية إدارية مخصصة على مشروع Firebase.</p></div>`;
+ const groupEl=$('permissionGroups');
+ groupEl.innerHTML=['عام','الفلاحون والأراضي','المتابعة','المخزن والطلبيات','الإدارة'].map(group=>`<section class="panel" style="margin:10px 0;padding:12px"><h3>${group}</h3><div class="tablewrap"><table><thead><tr><th>القسم</th><th>تفعيل</th>${Object.values(actionLabels).map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${modules.filter(m=>m[2]===group).map(([k,label])=>`<tr data-perm-row="${k}"><td>${label}</td><td><input type="checkbox" data-section="${k}" aria-label="تفعيل ${label}"></td>${Object.keys(actionLabels).map(action=>`<td><input type="checkbox" data-action="${action}" data-for="${k}" aria-label="${actionLabels[action]} ${label}"></td>`).join('')}</tr>`).join('')}</tbody></table></div></section>`).join('');
+ const setRow=(key,on,access)=>{const section=groupEl.querySelector(`[data-section="${key}"]`);if(!section)return;section.checked=!!on;Object.keys(actionLabels).forEach(a=>{const box=groupEl.querySelector(`[data-action="${a}"][data-for="${key}"]`);box.checked=!!on&&!!(access||defaultAccess())[a];box.disabled=!on;});};
+ const selectedSections=()=>modules.filter(([k])=>groupEl.querySelector(`[data-section="${k}"]`)?.checked).map(([k])=>k);
+ const readAccess=()=>{const access={};for(const [k] of modules){if(!groupEl.querySelector(`[data-section="${k}"]`)?.checked)continue;const collection=collectionMap[k]||k;const item={};Object.keys(actionLabels).forEach(a=>item[a]=!!groupEl.querySelector(`[data-action="${a}"][data-for="${k}"]`)?.checked);const old=access[collection]||{};access[collection]={read:!!(old.read||item.read),create:!!(old.create||item.create),update:!!(old.update||item.update),delete:!!(old.delete||item.delete)};}return access;};
+ const applyRoleDefaults=(force=false)=>{const role=$('teamRole').value,defaults=new Set(roleDefaults[role]||[]);for(const [k] of modules){const current=groupEl.querySelector(`[data-section="${k}"]`)?.checked;const on=defaults.has(k)||(!force&&current);setRow(k,on,defaultAccess());}};
+ groupEl.querySelectorAll('[data-section]').forEach(box=>box.onchange=()=>{const row=box.closest('tr');Object.keys(actionLabels).forEach(a=>{const el=row.querySelector(`[data-action="${a}"]`);el.disabled=!box.checked;if(!box.checked)el.checked=false;});if(box.checked)Object.keys(actionLabels).forEach(a=>row.querySelector(`[data-action="${a}"]`).checked=true);});
+ $('teamRole').onchange=()=>{if(!editingUid)applyRoleDefaults(true);};
+ function resetForm(){editingUid=null;$('teamForm').reset();$('teamPassword').required=true;$('passwordHint').textContent='(6 أحرف على الأقل)';$('teamSubmit').textContent='إنشاء حساب العامل';$('teamCancel').style.display='none';applyRoleDefaults(true);}
+ $('teamCancel').onclick=resetForm;
+ const list=async()=>{try{const snap=await membersRef.get();$('teamList').innerHTML=`<table><thead><tr><th>العامل</th><th>البريد</th><th>المنصب</th><th>الأقسام</th><th>إجراء</th></tr></thead><tbody>${snap.docs.map(d=>{const x=d.data()||{};return `<tr><td>${esc(x.name||'—')}</td><td>${esc(x.email||'—')}</td><td>${esc(roleLabels[x.role]||x.roleLabel||'—')}</td><td>${(x.permissions||[]).length}</td><td><button class="btn light" data-edit="${d.id}">تعديل</button> <button class="btn red" data-remove="${d.id}">إلغاء الحساب والصلاحية</button></td></tr>`}).join('')||'<tr><td colspan="5" class="empty">لا توجد حسابات عمال.</td></tr>'}</tbody></table>`;
+ $('teamList').querySelectorAll('[data-edit]').forEach(btn=>btn.onclick=async()=>{const uid=btn.dataset.edit,snap=await membersRef.doc(uid).get();if(!snap.exists)return;const x=snap.data()||{};editingUid=uid;$('teamName').value=x.name||'';$('teamEmail').value=x.email||'';$('teamPassword').value='';$('teamPassword').required=false;$('passwordHint').textContent='(اتركه فارغاً؛ لا يمكن تغيير كلمة المرور من هنا)';$('teamRole').value=['field','files','warehouse','worker'].includes(x.role)?x.role:'worker';const access=x.access||{};const permissions=Array.isArray(x.permissions)?x.permissions:[];for(const [k] of modules){const c=collectionMap[k]||k,per=access[c]||access[k]||null;setRow(k,permissions.includes(k),per||defaultAccess());} $('teamSubmit').textContent='حفظ تعديلات العامل';$('teamCancel').style.display='inline-flex';$('teamForm').scrollIntoView({behavior:'smooth',block:'start'});});
+ $('teamList').querySelectorAll('[data-remove]').forEach(btn=>btn.onclick=async()=>{if(!confirm('سيتم حذف عضوية العامل ودليل دخوله من هذا الفرع، ولن يتم حذف بيانات التطبيق. حذف حساب Firebase Authentication نفسه يحتاج إجراءً إدارياً منفصلاً. هل تريد المتابعة؟'))return;try{const ref=membersRef.doc(btn.dataset.remove),snap=await ref.get(),x=snap.data()||{};const batch=db.batch();batch.delete(ref);if(x.email)batch.delete(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));await batch.commit();await list();}catch(e){alert('تعذر إزالة العامل: '+e.message);}});
+ }catch(e){$('teamList').textContent='تعذر تحميل العمال: '+e.message;}};
+ $('cleanupOldWorkers').onclick=async()=>{if(!confirm('سيتم حذف جميع سجلات العمال من team_users ودليل دخولهم team_directory وحذف المناصب المخصصة القديمة من roles لهذا الفرع. لن تُحذف بيانات الفلاحين أو المخزون أو الطلبات، ولن يُحذف حساب مدير الفرع. هل تؤكد؟'))return;const btn=$('cleanupOldWorkers');btn.disabled=true;try{const [members,roles]=await Promise.all([membersRef.get(),db.collection('users').doc(owner).collection('roles').get()]);const batchItems=[];members.docs.forEach(d=>{const x=d.data()||{};batchItems.push(membersRef.doc(d.id));if(x.email)batchItems.push(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));});roles.docs.forEach(d=>batchItems.push(db.collection('users').doc(owner).collection('roles').doc(d.id)));for(let i=0;i<batchItems.length;i+=450){const batch=db.batch();batchItems.slice(i,i+450).forEach(ref=>batch.delete(ref));await batch.commit();}resetForm();await list();$('teamMsg').textContent='تمت إزالة عضويات العمال والمناصب القديمة من Firestore. حسابات Authentication القديمة لم تُحذف.';}catch(err){alert('تعذر إكمال التنظيف: '+err.message);}finally{btn.disabled=false;}};
+ $('teamForm').onsubmit=async e=>{e.preventDefault();const msg=$('teamMsg'),email=$('teamEmail').value.trim().toLowerCase(),name=$('teamName').value.trim(),password=$('teamPassword').value,role=$('teamRole').value,permissions=selectedSections(),access=readAccess();if(!permissions.length){msg.textContent='حدد مجموعة أو قسماً واحداً على الأقل.';return;}if(!Object.values(access).some(a=>a.read||a.create||a.update||a.delete)){msg.textContent='حدد صلاحية واحدة على الأقل.';return;}if(!editingUid&&!password){msg.textContent='أدخل كلمة مرور العامل.';return;}msg.textContent='جارٍ حفظ بيانات العامل...';$('teamSubmit').disabled=true;
+ try{let uid=editingUid;if(!uid){let secondary=firebase.initializeApp(firebaseConfig,'teamCreator_'+Date.now());try{const cred=await secondary.auth().createUserWithEmailAndPassword(email,password);uid=cred.user.uid;await secondary.auth().signOut();}finally{await secondary.delete();}}
+ const roleLabel=roleLabels[role],payload={uid,name,email,role,roleLabel,permissions,access,createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()};const batch=db.batch();batch.set(membersRef.doc(uid),payload,{merge:true});batch.set(dir.doc(encodeURIComponent(email)),{...payload,ownerUid:owner,active:true},{merge:true});await batch.commit();msg.textContent=editingUid?'تم تحديث بيانات وصلاحيات العامل.':'تم إنشاء حساب العامل وربطه بالصلاحيات المحددة.';resetForm();await list();
+ }catch(err){msg.textContent='تعذر حفظ العامل: '+authError(err)+' — تحقق من قواعد Firestore واتصال Firebase.';}finally{$('teamSubmit').disabled=false;}};
+ applyRoleDefaults(true);await list();
 }
 
 async function tasksView(){
