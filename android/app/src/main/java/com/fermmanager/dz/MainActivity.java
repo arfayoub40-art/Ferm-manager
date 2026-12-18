@@ -8,5 +8,12 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(FarmUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (getBridge().getWebView().canGoBack()) getBridge().getWebView().goBack();
+                else finish();
+            }
+        });
     }
 }

@@ -1,0 +1,221 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(ownerId) {
+      return /databases/$(database)/documents/users/$(ownerId);
+    }
+
+    function workerPath(ownerId) {
+      return /databases/$(database)/documents/users/$(ownerId)/team_users/$(request.auth.uid);
+    }
+
+    function branchIsActive(ownerId) {
+      return exists(userPath(ownerId))
+        && (!('branchId' in get(userPath(ownerId)).data)
+          || (exists(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId))
+            && get(/databases/$(database)/documents/branches/$(get(userPath(ownerId)).data.branchId)).data.status == 'active'));
+    }
+
+    function isAdmin(ownerId) {
+      return signedIn()
+        && request.auth.uid == ownerId
+        && exists(userPath(ownerId))
+        && branchIsActive(ownerId)
+        && get(userPath(ownerId)).data.role in ["admin", "مسؤول", "مدير", "مدير الشركة"];
+    }
+
+    function isMember(ownerId) {
+      return isAdmin(ownerId)
+        || (signedIn()
+          && branchIsActive(ownerId)
+          && exists(workerPath(ownerId))
+          && get(workerPath(ownerId)).data.uid == request.auth.uid);
+    }
+
+    function hasSection(ownerId, section) {
+      return isAdmin(ownerId)
+        || (isMember(ownerId)
+          && get(workerPath(ownerId)).data.permissions is list
+          && get(workerPath(ownerId)).data.permissions.hasAny([section, 'all']));
+    }
+
+    function workerRole(ownerId) {
+      return get(workerPath(ownerId)).data.role;
+    }
+
+    function customRolePath(ownerId) {
+      return /databases/$(database)/documents/users/$(ownerId)/roles/$(workerRole(ownerId));
+    }
+
+    function customRoleExists(ownerId) {
+      return exists(customRolePath(ownerId));
+    }
+
+    function customCanRead(ownerId, collectionId) {
+      return isMember(ownerId) && customRoleExists(ownerId)
+        && get(customRolePath(ownerId)).data.active == true
+        && get(customRolePath(ownerId)).data.readPermissions is list
+        && get(customRolePath(ownerId)).data.readPermissions.hasAny([collectionId, 'all']);
+    }
+
+    function customCanWrite(ownerId, collectionId) {
+      return isMember(ownerId) && customRoleExists(ownerId)
+        && get(customRolePath(ownerId)).data.active == true
+        && get(customRolePath(ownerId)).data.writePermissions is list
+        && get(customRolePath(ownerId)).data.writePermissions.hasAny([collectionId, 'all']);
+    }
+
+    function roleCanRead(ownerId, collectionId) {
+      return isAdmin(ownerId)
+        || (collectionId != 'admin_forms' && isMember(ownerId) && (
+          (workerRole(ownerId) == 'field' && collectionId in ['farmers','land_plots','products','orders','order_lines','distributions','entries','exits','field_visits','fertilizer_programs','pv_records'])
+          || (workerRole(ownerId) == 'files' && collectionId in ['farmers','farmer_files'])
+          || (workerRole(ownerId) == 'warehouse' && collectionId in ['farmers','products','orders','order_lines','distributions','entries','exits'])
+          || (workerRole(ownerId) in ['worker','engineer'] && hasSection(ownerId, collectionId))
+          || customCanRead(ownerId, collectionId)
+        ));
+    }
+
+    function roleCanWrite(ownerId, collectionId) {
+      return isAdmin(ownerId)
+        || (collectionId != 'admin_forms' && isMember(ownerId) && (
+          (workerRole(ownerId) == 'field' && collectionId in ['farmers','land_plots','field_visits','fertilizer_programs','pv_records'])
+          || (workerRole(ownerId) == 'files' && collectionId == 'farmer_files')
+          || (workerRole(ownerId) == 'warehouse' && collectionId in ['products','distributions','entries','exits'])
+          || (workerRole(ownerId) in ['worker','engineer'] && hasSection(ownerId, collectionId))
+          || customCanWrite(ownerId, collectionId)
+        ));
+    }
+
+    function validCollection(collectionId) {
+      return collectionId in [
+        'land_plots', 'farmers', 'farmer_files', 'products', 'orders',
+        'order_lines', 'distributions', 'entries', 'exits', 'field_visits',
+        'fertilizer_programs', 'pv_records', 'admin_forms'
+      ];
+    }
+
+    // User profile documents are private to their owner.
+    match /users/{userId} {
+      allow get: if signedIn() && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+
+      // Workers can only be managed by the company admin.
+      match /team_users/{workerUid} {
+        allow read: if isAdmin(userId);
+        allow create, update: if isAdmin(userId)
+          && request.resource.data.uid == workerUid
+          && request.resource.data.role is string
+          && request.resource.data.role != 'admin'
+          && request.resource.data.permissions is list
+          && (request.resource.data.role in ['field', 'files', 'warehouse', 'worker', 'engineer']
+            || exists(/databases/$(database)/documents/users/$(userId)/roles/$(request.resource.data.role)));
+        allow delete: if isAdmin(userId);
+      }
+
+      // Custom job positions are managed by the branch/company administrator.
+      match /roles/{roleId} {
+        allow read: if isAdmin(userId);
+        allow create, update: if isAdmin(userId)
+          && request.resource.data.name is string
+          && request.resource.data.readPermissions is list
+          && request.resource.data.writePermissions is list
+          && request.resource.data.readPermissions.size() <= 30
+          && request.resource.data.writePermissions.size() <= 30;
+        allow delete: if isAdmin(userId);
+      }
+
+      // Tasks: admin creates/manages; an assignee reads and updates only progress fields.
+      match /tasks/{taskId} {
+        allow read: if isAdmin(userId)
+          || (isMember(userId) && resource.data.assigneeUid == request.auth.uid);
+        allow create: if isAdmin(userId)
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.assigneeUid is string;
+        allow update: if isAdmin(userId)
+          || (isMember(userId)
+            && resource.data.assigneeUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note', 'updatedAt']));
+        allow delete: if isAdmin(userId);
+      }
+
+      // Immutable audit trail: members may append their own events; only admin can read.
+      match /audit_logs/{logId} {
+        allow read: if isAdmin(userId);
+        allow create: if isMember(userId)
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.companyUid == userId
+          && request.resource.data.action in ['create','update','delete']
+          && request.resource.data.collection is string
+          && request.resource.data.recordId is string;
+        allow update, delete: if false;
+      }
+
+      // Seasons are visible to members; only the admin manages them.
+      match /seasons/{seasonId} {
+        allow read: if isMember(userId);
+        allow create, update, delete: if isAdmin(userId);
+
+        match /collections/{collectionId}/records/{recordId} {
+          allow read: if validCollection(collectionId) && roleCanRead(userId, collectionId);
+          allow create, update, delete: if validCollection(collectionId) && roleCanWrite(userId, collectionId);
+          allow update: if collectionId == 'orders' && isMember(userId) && workerRole(userId) == 'warehouse'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', '_syncUpdatedAt']);
+        }
+      }
+
+      // Legacy company data remains in its original path.
+      match /collections/{collectionId}/records/{recordId} {
+        allow read: if validCollection(collectionId) && roleCanRead(userId, collectionId);
+        allow create, update, delete: if validCollection(collectionId) && roleCanWrite(userId, collectionId);
+        allow update: if collectionId == 'orders' && isMember(userId) && workerRole(userId) == 'warehouse'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', '_syncUpdatedAt']);
+      }
+    }
+
+    // Weather alerts are shared with all company team members; only admin/field roles create or update them.
+    match /users/{userId}/weather_alerts/{alertId} {
+      allow read: if isMember(userId);
+      allow create: if isAdmin(userId) || (isMember(userId) && workerRole(userId) == 'field'
+        && request.resource.data.companyUid == userId
+        && request.resource.data.targetRoles is list);
+      allow update: if isAdmin(userId) || (isMember(userId) && workerRole(userId) == 'field');
+      allow delete: if isAdmin(userId);
+    }
+
+    // Company directory: exact document gets only; admins create and maintain entries.
+    match /team_directory/{emailId} {
+      allow get: if signedIn()
+        && (request.auth.uid == resource.data.uid || isAdmin(resource.data.ownerUid));
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.ownerUid == request.auth.uid
+        && isAdmin(request.auth.uid);
+      allow update: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && isAdmin(request.auth.uid);
+      allow delete: if signedIn()
+        && resource.data.ownerUid == request.auth.uid
+        && isAdmin(request.auth.uid);
+    }
+    // Branch directory: client access is read-only and restricted to the
+    // branch manager. Provisioning is performed only by the trusted callable.
+    match /branches/{branchId} {
+      allow get: if signedIn() && resource.data.managerUid == request.auth.uid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Central administrator allowlist is server-managed only.
+    match /central_admins/{adminUid} {
+      allow read, write: if false;
+    }
+
+  }
+}

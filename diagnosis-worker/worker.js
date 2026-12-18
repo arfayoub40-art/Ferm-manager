@@ -12,17 +12,24 @@ function allowedOrigins(env) {
   return String(env.ALLOWED_ORIGINS || '')
     .split(',').map(x => x.trim()).filter(Boolean);
 }
+// Keep production origins explicit, while allowing local development ports consistently
+// with the central worker. The opaque file:// origin ('null') is never trusted.
+const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
+function isAllowedOrigin(origin, env) {
+  if (!origin || origin === 'null') return false;
+  if (allowedOrigins(env).includes(origin)) return true;
+  return String(env.ALLOW_LOCALHOST_DEV || 'true').toLowerCase() !== 'false' && LOCAL_DEV_ORIGIN.test(origin);
+}
 function corsHeaders(request, env) {
   const origin = request.headers.get('Origin') || '';
-  const allowed = allowedOrigins(env);
-  if (!origin || !allowed.includes(origin)) return {};
-  return {
-    'Access-Control-Allow-Origin': origin,
+  const headers = {
     'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Max-Age': '86400',
     'Vary': 'Origin'
   };
+  if (isAllowedOrigin(origin, env)) headers['Access-Control-Allow-Origin'] = origin;
+  return headers;
 }
 function b64urlToBytes(value) {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
@@ -33,9 +40,9 @@ function b64urlToBytes(value) {
 function decodeJwtPart(value) {
   return JSON.parse(new TextDecoder().decode(b64urlToBytes(value)));
 }
-async function firebasePublicKeys() {
+async function firebasePublicKeys(forceRefresh = false) {
   const now = Date.now();
-  if (cachedKeys && now < cachedKeysUntil) return cachedKeys;
+  if (!forceRefresh && cachedKeys && now < cachedKeysUntil) return cachedKeys;
   const response = await fetch(FIREBASE_CERTS_URL, { cf: { cacheTtl: 300, cacheEverything: true } });
   if (!response.ok) throw new Error('تعذر التحقق من جلسة Firebase حالياً.');
   const data = await response.json();
@@ -62,7 +69,9 @@ async function verifyFirebaseToken(request, env) {
       !claims.iat || claims.iat > now + 60 || !claims.auth_time || claims.auth_time > now + 60) {
     throw new Error('جلسة Firebase غير صالحة أو منتهية. سجّل الدخول مجدداً.');
   }
-  const jwk = (await firebasePublicKeys()).find(key => key.kid === jwtHeader.kid);
+  let jwk = (await firebasePublicKeys()).find(key => key.kid === jwtHeader.kid);
+  // Firebase may rotate signing keys before the cached key set expires. Refresh once on a miss.
+  if (!jwk) jwk = (await firebasePublicKeys(true)).find(key => key.kid === jwtHeader.kid);
   if (!jwk) throw new Error('تعذر التحقق من هوية المستخدم. أعد تسجيل الدخول وحاول مجدداً.');
   const publicKey = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, b64urlToBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
@@ -73,11 +82,13 @@ async function verifyCompanyDiagnosisAccess(request, env, identity) {
   const projectId = env.FIREBASE_PROJECT_ID;
   const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
   const emailId = String(identity.email || '').trim().toLowerCase();
-  const candidates = [identity.uid, emailId].filter(Boolean);
+  const candidates = [identity.uid, encodeURIComponent(emailId), emailId].filter(Boolean);
   for (const documentId of [...new Set(candidates)]) {
     const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/team_directory/${encodeURIComponent(documentId)}`;
     const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    if (response.status === 404) continue;
+    // A missing UID-keyed directory document is commonly denied by Firestore Rules.
+    // Match the app's own lookup behavior: continue to the email-keyed membership document.
+    if (response.status === 404 || response.status === 403) continue;
     if (!response.ok) throw new Error('تعذر التحقق من عضوية الشركة في Firestore.');
     const doc = await response.json();
     const fields = doc.fields || {};
@@ -86,8 +97,11 @@ async function verifyCompanyDiagnosisAccess(request, env, identity) {
     const permissions = fields.permissions?.arrayValue?.values || [];
     const permissionNames = permissions.map(x => x.stringValue || '').filter(Boolean);
     if (uid !== identity.uid || !ownerUid || !role) continue;
-    const isAdmin = ['admin','مسؤول','مدير','مدير الشركة'].includes(role);
-    const canDiagnose = isAdmin || (['field','engineer','worker'].includes(role) && permissionNames.some(x => ['all','field_visits','engineer_space'].includes(x)));
+    // The app stores UI section permissions in team_directory for preset and custom roles.
+    // Custom role IDs are dynamic, so authorization must be permission-based, not role-name-based.
+    if (fields.active?.booleanValue === false) return { allowed: false, ownerUid, role };
+    const isAdmin = ['admin','مسؤول','مدير','مدير الشركة'].includes(String(role).trim());
+    const canDiagnose = isAdmin || permissionNames.some(x => ['all','field_visits','engineer_space'].includes(x));
     return { allowed: canDiagnose, ownerUid, role };
   }
   return { allowed: false };
@@ -101,15 +115,15 @@ export default {
     const cors = corsHeaders(request, env);
     const origin = request.headers.get('Origin') || '';
     if (request.method === 'OPTIONS') {
-      if (origin && !allowedOrigins(env).includes(origin)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403);
+      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
       return new Response(null, { status: 204, headers: cors });
     }
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json({ ok: true, configured: !!env.GEMINI_API_KEY, service: 'farm-manager-diagnosis' }, 200, cors);
+      return json({ ok: true, configured: !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID), service: 'farm-manager-diagnosis' }, 200, cors);
     }
     if (request.method !== 'POST' || url.pathname !== '/diagnose') return json({ error: 'المسار غير موجود.' }, 404, cors);
-    if (origin && !allowedOrigins(env).includes(origin)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403);
+    if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
     if (!env.GEMINI_API_KEY) return json({ error: 'لم يتم إعداد مفتاح Gemini في الخدمة الخلفية.' }, 503, cors);
     const contentLength = Number(request.headers.get('Content-Length') || 0);
     if (contentLength > 2400000) return json({ error: 'حجم الصور كبير. اختر حتى 3 صور مضغوطة.' }, 413, cors);
@@ -154,7 +168,8 @@ export default {
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }, ...validImages] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 3000 }
+          // Gemini 3.5 Flash-Lite ignores custom temperature values; use the model default.
+          generationConfig: { maxOutputTokens: 3000 }
         })
       });
       const result = await response.json().catch(() => ({}));
