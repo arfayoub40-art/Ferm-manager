@@ -1,9 +1,9 @@
 /* Farm Manager RBAC UI gate. This is UI-level only; Firestore Rules must enforce access. */
 (function(){
   const ROLE_PRESETS = {
-    field: { label: 'المتابعة الميدانية', permissions: ['dashboard','farmers','land_plots','field_visits','engineer_space','tracking','farmer_search','fertilizer_program','fertilizer_archive','pv_archive'] },
+    field: { label: 'المتابعة الميدانية', permissions: ['dashboard','farmers','land_plots','field_visits','farmer_search','fertilizer_program','fertilizer_archive'] },
     files: { label: 'ملفات الشركة', permissions: ['farmers','farmer_files'] },
-    warehouse: { label: 'مسؤول المخزن', permissions: ['products','orders','order_lines','entries','exits','distributions','tracking'] },
+    warehouse: { label: 'مسؤول المخزن', permissions: ['products','order_lines','entries','exits','distributions'] },
     worker: { label: 'صلاحيات مخصصة', permissions: [] },
     admin: { label: 'مدير الشركة', permissions: ['all'] }
   };

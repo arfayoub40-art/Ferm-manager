@@ -76,4 +76,32 @@ assert.deepEqual(JSON.parse(JSON.stringify(linkNewDistribution('Ahmed', lines[0]
   { order_number: 'A-2', quantity: 5 }
 ], 'batch reservations prevent duplicate allocation to an already filled order');
 
+
+
+// When a distribution targets a selected order, automatically add a missing product
+// or increase the requested quantity enough to cover the distribution.
+const capacityStart = source.indexOf('function ensureOrderLineCapacity(');
+const capacityEnd = source.indexOf('\nfunction refreshOrderStatus(', capacityStart);
+assert.ok(capacityStart >= 0 && capacityEnd > capacityStart, 'order capacity helper must exist');
+const capacitySource = source.slice(capacityStart, capacityEnd);
+const capacityCtx = {
+  farmerKey: x => String(x || '').trim().toLowerCase(),
+  sameProductAndUnit: (a,b) => String(a.product_code || a.product).toLowerCase() === String(b.product_code || b.product).toLowerCase() && String(a.unit || '').toLowerCase() === String(b.unit || '').toLowerCase(),
+  id: (()=>{let n=0;return ()=>`new-${++n}`})(),
+  findFarmerByName: name => ({id:'farmer-1',name})
+};
+const ensureCapacity = new Function(...Object.keys(capacityCtx), `${capacitySource}; return ensureOrderLineCapacity;`)(...Object.values(capacityCtx));
+const master = {name:'Urea',code:'P2',type:'Fertilizer',unit:'Qx',unit_price:120};
+const missingProduct = ensureCapacity([], 'A-3', 'Ahmed', {product:'Urea',product_code:'P2',unit:'Qx'}, 12, 0, 0, master, '2026-12-19', {date:'2026-12-01'});
+assert.equal(missingProduct.changed, true);
+assert.equal(missingProduct.added, true);
+assert.equal(missingProduct.lines[0].quantity, 12);
+assert.equal(missingProduct.lines[0].order_number, 'A-3');
+const existingLine = {id:'line-1',order_number:'A-3',farmer:'Ahmed',product:'Urea',product_code:'P2',unit:'Qx',quantity:10,unit_price:100,line_total:1000};
+const excess = ensureCapacity([existingLine], 'A-3', 'Ahmed', {product:'Urea',product_code:'P2',unit:'Qx'}, 8, 4, 0, master, '2026-12-19', {date:'2026-12-01'});
+assert.equal(excess.changed, true);
+assert.equal(excess.added, false);
+assert.equal(excess.lines[0].quantity, 12, 'requested quantity grows to already-distributed plus new distribution');
+assert.equal(excess.lines[0].line_total, 1200, 'line total is recalculated using the existing order price');
+
 console.log('Distribution flow tests passed: persistence, FIFO linking to existing orders, batch reservations, and direct remainder handling.');

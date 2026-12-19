@@ -10,6 +10,15 @@
     "trailingSlash": false,
     "headers": [
       {
+        "source": "app-version.@(js|json)",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
         "source": "**/*.@(js|css|svg|json|png|jpg|jpeg|webp)",
         "headers": [
           {

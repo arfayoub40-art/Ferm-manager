@@ -39,6 +39,18 @@ for (const pathFragment of ['/team_users/{workerUid}', '/roles/{roleId}', '/audi
   assert.ok(rules.includes(pathFragment), `Firestore security path missing: ${pathFragment}`);
 }
 
+const rbac = text('auth-rbac.js');
+assert.match(rbac, /field: \{ label: 'المتابعة الميدانية', permissions: \['dashboard','farmers','land_plots','field_visits','farmer_search','fertilizer_program','fertilizer_archive'\] \}/, 'field role preset must use the streamlined monitoring group');
+assert.match(rbac, /warehouse: \{ label: 'مسؤول المخزن', permissions: \['products','order_lines','entries','exits','distributions'\] \}/, 'warehouse role preset must remove the orders page');
+
+const workflow = text('.github/workflows/build.yml');
+assert.ok(workflow.includes('google-github-actions/auth@v2'), 'Firebase Hosting deployment must use keyless Workload Identity Federation');
+assert.ok(workflow.includes('GCP_WORKLOAD_IDENTITY_PROVIDER'), 'Firebase Hosting deployment must require the configured WIF provider');
+assert.ok(workflow.includes("inputs.deploy_firebase == true"), 'Live Hosting deployment must require explicit workflow approval');
+assert.ok(!workflow.includes('FIREBASE_SERVICE_ACCOUNT_FERM_MANAGER_DZ'), 'Workflow must not require a service-account JSON secret');
+assert.ok(workflow.indexOf('needs: validate') < workflow.indexOf('Deploy Hosting only'), 'Hosting deployment must depend on successful validation');
+assert.ok(workflow.includes('npm test'), 'Workflow must run project regression tests');
+
 const central = text('central-admin-worker/worker.js');
 const diagnosis = text('diagnosis-worker/worker.js');
 for (const route of ['/health','/central/status','/branches/list','/branches/create','/branches/status','/usage/firestore']) {
