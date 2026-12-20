@@ -13,6 +13,6 @@ assert.ok(html.includes('sowing_by_season:{...(linkedPlot.sowing_by_season||{}),
 assert.ok(html.includes('أرشيف الزرع حسب الموسم'), 'the plot technical card must show the season-by-season sowing archive');
 assert.ok(html.includes("if(obj.stage==='الزرع'&&!obj.plot_code)"), 'sowing visits must be linked to a plot to prevent orphaned sowing data');
 const worker = fs.readFileSync(new URL('diagnosis-worker/worker.js', root), 'utf8');
-assert.ok(worker.includes("gemini-3.5-flash-lite:generateContent"), 'diagnosis worker must use the supported Gemini image-capable model');
+assert.ok(worker.includes("env.GEMINI_MODEL || 'gemini-3.5-flash-lite'") && worker.includes(':generateContent'), 'diagnosis worker must use the configurable Gemini image-capable model');
 assert.ok(worker.includes('verifyFirebaseToken') && worker.includes('verifyCompanyDiagnosisAccess'), 'diagnosis worker must authenticate and authorize before analysis');
 console.log('Sowing and diagnosis integration tests passed: dynamic seed catalogs, per-season archival, sowing direction, plot linkage, and protected Gemini image analysis.');

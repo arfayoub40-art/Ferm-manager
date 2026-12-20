@@ -1,89 +1,115 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $workerDir = $PSScriptRoot
+
 $indexFiles = @(
     (Join-Path $projectRoot 'index.html'),
     (Join-Path $projectRoot 'www/index.html'),
     (Join-Path $projectRoot 'android/app/src/main/assets/public/index.html')
 )
+
 $swFiles = @(
     (Join-Path $projectRoot 'sw.js'),
     (Join-Path $projectRoot 'www/sw.js'),
     (Join-Path $projectRoot 'android/app/src/main/assets/public/sw.js')
 )
 
-Write-Host '=== FARM MANAGER DZ | نشر مساعد التشخيص الزراعي ===' -ForegroundColor Cyan
+Write-Host 'FARM MANAGER DZ - Diagnosis Worker deployment' -ForegroundColor Cyan
+
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-    throw 'Node.js غير مثبت. ثبّت Node.js LTS ثم أعد تشغيل هذا الملف.'
+    throw 'Node.js is not installed or is not in PATH.'
 }
 if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
-    throw 'لم يتم العثور على npm/npx. أعد تثبيت Node.js LTS.'
+    throw 'npx was not found. Check the Node.js installation.'
 }
-foreach ($path in $indexFiles + $swFiles) {
-    if (-not (Test-Path $path)) { throw "ملف أساسي غير موجود: $path" }
+
+foreach ($path in ($indexFiles + $swFiles)) {
+    if (-not (Test-Path -LiteralPath $path)) {
+        throw "Required project file is missing: $path"
+    }
 }
 
 Push-Location $workerDir
 try {
-    Write-Host "`n1) تسجيل الدخول إلى Cloudflare..." -ForegroundColor Yellow
+    Write-Host 'Step 1: Sign in to Cloudflare.' -ForegroundColor Yellow
     & npx --yes wrangler@4 login
-    if ($LASTEXITCODE -ne 0) { throw 'فشل تسجيل الدخول إلى Cloudflare.' }
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Cloudflare login failed.'
+    }
 
-    Write-Host "`n2) نشر diagnosis-worker..." -ForegroundColor Yellow
+    Write-Host 'Step 2: Deploy the diagnosis Worker.' -ForegroundColor Yellow
     $deployOutput = & npx --yes wrangler@4 deploy --config (Join-Path $workerDir 'wrangler.toml') 2>&1
+    $deployExitCode = $LASTEXITCODE
     $deployOutput | ForEach-Object { Write-Host $_ }
-    if ($LASTEXITCODE -ne 0) { throw 'فشل نشر Worker. راجع رسالة Wrangler أعلاه.' }
+    if ($deployExitCode -ne 0) {
+        throw 'Worker deployment failed. Review the Wrangler output above.'
+    }
 
     $deployText = ($deployOutput | Out-String)
     $urlMatch = [regex]::Match($deployText, 'https://[A-Za-z0-9.-]+\.workers\.dev')
-    if (-not $urlMatch.Success) {
-        $workerBaseUrl = Read-Host 'أدخل عنوان Worker الذي ظهر في Cloudflare (مثال https://farm-manager-dz-diagnosis.account.workers.dev)'
-    } else {
+    if ($urlMatch.Success) {
         $workerBaseUrl = $urlMatch.Value
     }
+    else {
+        $workerBaseUrl = Read-Host 'Enter the exact workers.dev URL printed by Wrangler'
+    }
+
     $workerBaseUrl = $workerBaseUrl.Trim().TrimEnd('/')
     if ($workerBaseUrl -notmatch '^https://[A-Za-z0-9.-]+\.workers\.dev$') {
-        throw 'عنوان Worker غير صالح. يجب أن يكون عنواناً آمناً ينتهي بـ workers.dev.'
+        throw 'Invalid Worker URL. It must be an HTTPS workers.dev URL.'
     }
 
-    Write-Host "`n3) إضافة مفتاح Gemini كـ Secret داخل Cloudflare (لن يُكتب في ملفات المشروع)..." -ForegroundColor Yellow
-    Write-Host 'ألصق مفتاح Gemini عند طلب Wrangler. لا تضع المفتاح في index.html أو GitHub.' -ForegroundColor Cyan
+    Write-Host 'Step 3: Store the Gemini API key as a Cloudflare secret.' -ForegroundColor Yellow
+    Write-Host 'Paste the key only into the Wrangler prompt. Do not send it in chat or commit it to GitHub.' -ForegroundColor Cyan
     & npx --yes wrangler@4 secret put GEMINI_API_KEY --config (Join-Path $workerDir 'wrangler.toml')
-    if ($LASTEXITCODE -ne 0) { throw 'لم يتم حفظ GEMINI_API_KEY كسرّ في Cloudflare.' }
-
-    Write-Host "`n4) فحص جاهزية الخدمة..." -ForegroundColor Yellow
-    $health = Invoke-RestMethod -Uri "$workerBaseUrl/health" -Method Get -TimeoutSec 30
-    if (-not $health.ok -or -not $health.configured) {
-        throw 'استجابة health غير جاهزة. تأكد من حفظ GEMINI_API_KEY ثم أعد تشغيل السكربت.'
+    if ($LASTEXITCODE -ne 0) {
+        throw 'GEMINI_API_KEY was not saved to Cloudflare.'
     }
 
-    $endpoint = "$workerBaseUrl/diagnose"
-    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-    Write-Host "`n5) ربط عنوان الخدمة في نسخ index.html الثلاث..." -ForegroundColor Yellow
+    Write-Host 'Step 4: Check the Worker health endpoint.' -ForegroundColor Yellow
+    $health = Invoke-RestMethod -Uri ($workerBaseUrl + '/health') -Method Get -TimeoutSec 30
+    if (-not $health.ok -or -not $health.configured) {
+        throw 'Health check did not return ok=true and configured=true.'
+    }
+
+    $endpoint = $workerBaseUrl + '/diagnose'
     $mainIndex = $indexFiles[0]
     $content = [System.IO.File]::ReadAllText($mainIndex)
     $pattern = 'const\s+DIAGNOSIS_API_URL\s*=\s*[^;]*;'
     $urlMatches = [regex]::Matches($content, $pattern)
-    if ($urlMatches.Count -ne 1) { throw 'تعذر تحديد سطر DIAGNOSIS_API_URL بشكل فريد في index.html.' }
-    $replacement = "const DIAGNOSIS_API_URL = '$endpoint';"
-    $content = [regex]::Replace($content, $pattern, [System.Text.RegularExpressions.MatchEvaluator]{ param($m) $replacement }, 1)
+
+    if ($urlMatches.Count -ne 1) {
+        throw 'Could not find exactly one DIAGNOSIS_API_URL declaration in the root index.html.'
+    }
+
+    $oldDeclaration = $urlMatches[0].Value
+    $newDeclaration = "const DIAGNOSIS_API_URL = '$endpoint';"
+    $content = $content.Replace($oldDeclaration, $newDeclaration)
+
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($mainIndex, $content, $utf8NoBom)
-    Copy-Item $mainIndex $indexFiles[1] -Force
-    Copy-Item $mainIndex $indexFiles[2] -Force
 
-    Write-Host "`n6) تحديث رقم ذاكرة Service Worker ومزامنة النسخ..." -ForegroundColor Yellow
+    Copy-Item -LiteralPath $mainIndex -Destination $indexFiles[1] -Force
+    Copy-Item -LiteralPath $mainIndex -Destination $indexFiles[2] -Force
+
+    Write-Host 'Step 5: Update and synchronize Service Worker files.' -ForegroundColor Yellow
     $sw = [System.IO.File]::ReadAllText($swFiles[0])
-    if ($sw -notmatch "farm-manager-v\d+") { throw 'تعذر تحديد رقم إصدار ذاكرة Service Worker.' }
-    $sw = [regex]::Replace($sw, 'farm-manager-v\d+', 'farm-manager-v9', 1)
-    [System.IO.File]::WriteAllText($swFiles[0], $sw, $utf8NoBom)
-    Copy-Item $swFiles[0] $swFiles[1] -Force
-    Copy-Item $swFiles[0] $swFiles[2] -Force
+    if ($sw -notmatch 'farm-manager-v\d+') {
+        throw 'Could not identify the Service Worker cache version in root sw.js.'
+    }
 
-    Write-Host "`nاكتمل نشر خدمة التشخيص وربطها محلياً بنسخ الواجهة الثلاث." -ForegroundColor Green
-    Write-Host "Worker: $workerBaseUrl"
-    Write-Host "Health: $workerBaseUrl/health"
-    Write-Host 'الخطوة الأخيرة: انشر تحديث ملفات www عبر GitHub/Hosting، وأعد بناء APK إذا أردت تحديث Android.' -ForegroundColor Cyan
-} finally {
+    $sw = [regex]::Replace($sw, 'farm-manager-v\d+', 'farm-manager-v10', 1)
+    [System.IO.File]::WriteAllText($swFiles[0], $sw, $utf8NoBom)
+
+    Copy-Item -LiteralPath $swFiles[0] -Destination $swFiles[1] -Force
+    Copy-Item -LiteralPath $swFiles[0] -Destination $swFiles[2] -Force
+
+    Write-Host 'Worker deployment and local project linking completed.' -ForegroundColor Green
+    Write-Host ("Worker URL: " + $workerBaseUrl)
+    Write-Host ("Health URL: " + $workerBaseUrl + '/health')
+    Write-Host 'Next: publish the updated www files through the approved GitHub/Hosting workflow.'
+}
+finally {
     Pop-Location
 }

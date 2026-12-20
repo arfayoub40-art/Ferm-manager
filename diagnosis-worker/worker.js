@@ -120,7 +120,7 @@ export default {
     }
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json({ ok: true, configured: !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID), service: 'farm-manager-diagnosis' }, 200, cors);
+      return json({ ok: true, configured: !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID), model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite', service: 'farm-manager-diagnosis' }, 200, cors);
     }
     if (request.method !== 'POST' || url.pathname !== '/diagnose') return json({ error: 'المسار غير موجود.' }, 404, cors);
     if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
@@ -163,7 +163,8 @@ export default {
         soil_type: cleanText(c.soil_type, 80), area: cleanText(c.area, 30)
       };
       const prompt = `أنت مساعد تشخيص زراعي متخصص في المحاصيل الحقلية والخضر والأشجار المثمرة في الظروف المتوسطية وشبه الجافة وشمال أفريقيا. حلّل الصور المرفقة مع بيانات الزيارة التالية، واكتب تقريراً عملياً باللغة العربية الواضحة المناسبة لمهندس فلاحي في الجزائر.\n\nبيانات الزيارة (قد تكون بعض الخانات فارغة):\n${JSON.stringify(context, null, 2)}\n\nالمطلوب: 1) وصف العلامات المرئية فقط. 2) اذكر التشخيصات المحتملة مرتبة مع مستوى ثقة وصفي (مرتفع/متوسط/ضعيف) وسبب الترجيح، ولا تخترع نسبة مئوية. 3) فرّق بين المرض الفطري/البكتيري/الفيروسي والآفة الحشرية ونقص العناصر والإجهاد المائي أو الملوحة أو الحرارة عندما تسمح الصورة. 4) اذكر ما لا يمكن الجزم به من الصورة وما يلزم فحصه ميدانياً أو مخبرياً للتأكيد. 5) قدم إجراءات فورية آمنة ومتكاملة، ثم خيارات المكافحة المناسبة؛ لا تذكر جرعة مبيد أو خلطات كيميائية محددة ما لم تتوفر هوية المنتج والمادة الفعالة والملصق المحلي، ونبّه إلى الالتزام بملصق المبيد وفترة الأمان ومعدات الوقاية. 6) اقترح ما ينبغي تصويره أو قياسه في الزيارة القادمة. إذا كانت الصور لا تُظهر نباتاً أو أعراضاً واضحة، صرّح بذلك ولا تتكهن. لا تعتبر هذا التشخيص قراراً نهائياً ولا تصف علاجاً مؤكداً.`;
-      const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', {
+      const model = cleanText(env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 80);
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
         body: JSON.stringify({
@@ -175,14 +176,15 @@ export default {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
         const status = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
+        const providerMessage = cleanText(result.error?.message || '', 260);
         const message = response.status === 429 ? 'تم بلوغ حد الاستخدام المؤقت لخدمة Gemini. انتظر قليلاً ثم أعد المحاولة.' :
-          response.status === 403 ? 'حساب Gemini أو المشروع غير مخوّل حالياً بتنفيذ التحليل. تحقق من توفر النموذج في Google AI Studio.' :
-          'تعذر على Gemini إتمام التحليل حالياً. حاول لاحقاً.';
-        return json({ error: message }, status, cors);
+          response.status === 403 ? 'حساب Gemini أو المشروع غير مخوّل حالياً بتنفيذ التحليل. تحقق من توفر النموذج ومفتاح API في Google AI Studio.' :
+          `رفضت خدمة Gemini الطلب (HTTP ${response.status}). ${providerMessage || 'تحقق من إعداد النموذج ومفتاح API ثم أعد المحاولة.'}`;
+        return json({ error: message, providerStatus: response.status, model }, status, cors);
       }
       const analysis = (result.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\n').trim();
       if (!analysis) return json({ error: 'لم تُرجع خدمة الذكاء الاصطناعي نتيجة نصية. أعد المحاولة بصورة أوضح.' }, 502, cors);
-      return json({ ok: true, model: 'gemini-3.5-flash-lite', analysis }, 200, cors);
+      return json({ ok: true, model: result.modelVersion || model, analysis }, 200, cors);
     } catch (error) {
       return json({ error: 'تعذر الاتصال بخدمة التشخيص أو إكمال الطلب. حاول مجدداً بعد قليل.' }, 502, cors);
     }
