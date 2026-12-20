@@ -1,39 +1,30 @@
-إعداد النشر والتحديث التلقائي — FARM MANAGER DZ
+النشر والتحديث — FARM MANAGER DZ
 
-1) تحديث نسخة الويب تلقائياً
-- Workflow: .github/workflows/build.yml
-- عند push إلى main/master، يتم نشر مجلد www إلى Firebase Hosting تلقائياً إذا كان متغيرا المستودع التاليان موجودين:
+عند كل push إلى main أو master:
+1) تثبيت الاعتماديات وتشغيل npm test.
+2) توليد رقم إصدار واحد 1.0.RUN_NUMBER للويب وAndroid.
+3) بناء APK Android.
+4) توقيع APK بالمفتاح الدائم المحفوظ في GitHub Actions Secrets.
+5) التحقق من التوقيع ورفع APK إلى GitHub Releases.
+6) التطبيق المثبت يفحص أحدث Release ويعرض مطالبة للمستخدم عند توفر إصدار أحدث.
+
+أسرار توقيع Android المطلوبة:
+ANDROID_KEYSTORE_BASE64
+ANDROID_KEYSTORE_PASSWORD
+ANDROID_KEY_ALIAS
+ANDROID_KEY_PASSWORD
+
+طريقة إدخالها: GitHub repository > Settings > Secrets and variables > Actions.
+تفاصيل القيم في الحزمة السرية المنفصلة. لا ترفع keystore أو كلمات المرور إلى GitHub repository.
+
+نشر Firebase Hosting:
+- يتم تلقائياً عند push إذا كانت متغيرات المستودع التالية مضبوطة:
   GCP_WORKLOAD_IDENTITY_PROVIDER
   FIREBASE_HOSTING_SERVICE_ACCOUNT
-- النشر يقتصر على Hosting ولا يغير Firestore Rules أو بيانات Firestore أو إعدادات Firebase الأخرى.
-- إذا لم تكن متغيرات Workload Identity مضبوطة، يبقى خيار النشر اليدوي موجوداً.
+- يمكن كذلك تشغيل workflow_dispatch وتحديد deploy_firebase=true بعد ضبط Workload Identity.
+- النشر يقتصر على Firebase Hosting ومجلد www.
 
-2) تحديث تطبيق Android من داخل التطبيق
-- يجب أن يكون APK المنشور موقّعاً بنفس مفتاح التوقيع الذي استُخدم في النسخة المثبتة لدى المستخدمين.
-- لا يمكن توليد أو استعادة مفتاح التوقيع القديم من APK؛ يجب استخدام ملف keystore الأصلي.
-- أضف هذه القيم في GitHub Repository > Settings > Secrets and variables > Actions > New repository secret:
-  ANDROID_KEYSTORE_BASE64
-  ANDROID_KEYSTORE_PASSWORD
-  ANDROID_KEY_ALIAS
-  ANDROID_KEY_PASSWORD
-- قيمة ANDROID_KEYSTORE_BASE64 هي محتوى ملف keystore بعد تحويله إلى Base64. في PowerShell:
-  [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\path\to\your-release-key.jks"))
-- لا تضع كلمات المرور أو ملف keystore في GitHub repository أو في المحادثات.
-- عند توفر الأسرار، ينشئ GitHub Actions APK موقعاً وينشره في GitHub Releases بإصدار v1.0.RUN_NUMBER، فيكتشفه التطبيق ويعرض زر التحديث.
-- إذا لم تتوفر هذه الأسرار، سيُنتج workflow ملف APK غير موقّع للتجربة فقط، ولن يكون قابلاً كتحديث فوق النسخة المثبتة.
-- Android يطلب من المستخدم تأكيد التثبيت من شاشة النظام؛ لا يسمح التطبيق بتثبيت APK بصمت دون صلاحيات نظام خاصة.
-
-3) فحص التشخيص الزراعي
-- رابط الواجهة الحالي يشير إلى /diagnose على Cloudflare Worker.
-- تم تحسين رد الأخطاء ليعرض HTTP status ورسالة Gemini المنقحة بدلاً من إخفاء سبب الرفض.
-- GEMINI_API_KEY يبقى Secret داخل Cloudflare Worker ولا يوضع في ملفات المشروع.
-- متغير GEMINI_MODEL اختياري، والقيمة الافتراضية gemini-3.5-flash-lite.
-- بعد نشر تغييرات diagnosis-worker، اختبر:
-  GET https://farm-manager-dz-diagnosis.farm-manager-dz.workers.dev/health
-  ثم جرّب تحليل صورة من حساب يملك صلاحية field_visits أو engineer_space.
-
-4) ربط التحويلات بمخازن الفروع
-- لكل حركة دخول/توزيع/تحويل جديدة يُسجل معرّف المخزن تلقائياً: main للمخزن الرئيسي أو branchId للفرع.
-- في التحويلات، يجب اختيار فرع نشط مسجل من قائمة الإدارة المركزية؛ يُحفظ معرّف الفرع واسمه مع الحركة.
-- رصيد المخزن المرسل ينقص، ورصيد مخزن الفرع المستقبل يزيد من نفس سجل التحويل، دون إنشاء قيد دخول مكرر. لذلك يبقى مجموع المخزون عبر الفروع ثابتاً أثناء التحويل.
-- الحركات التاريخية التي لا تحتوي على warehouse_id تُعامل كحركات للمخزن الرئيسي حفاظاً على الرصيد السابق. إذا كان لدى الفروع مخزون قديم مستقل قبل هذا التحديث، راجع أرصدته وابدأ نقله بتسجيل تحويلات موثقة؛ لا يمكن استنتاج الفرع التاريخي بأمان من السجلات القديمة.
+حدود النشر:
+- لا يعدّل هذا المسار بيانات Firestore أو قواعده.
+- لا ينشر Cloudflare Workers.
+- تحديث Android يحتاج موافقة المستخدم داخل مثبت Android.
