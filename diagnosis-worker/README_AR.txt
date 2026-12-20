@@ -36,7 +36,8 @@
 اختبار الخدمة
 -------------
 افتح رابط /health الذي يطبعه السكربت. النتيجة المطلوبة:
-{"ok":true,"configured":true,"service":"farm-manager-diagnosis"}
+{"ok":true,"configured":true,"geminiKeyValid":true,"modelAvailable":true,"service":"farm-manager-diagnosis"}
+إذا ظهر geminiKeyValid=false فالمفتاح الموجود في Cloudflare غير صالح أو لا يملك وصولاً إلى Gemini API؛ أنشئ مفتاحاً جديداً من Google AI Studio ثم حدّثه بالأمر: npx wrangler@4 secret put GEMINI_API_KEY --config .\wrangler.toml. لا يكفي أن يكون السر موجوداً؛ فحص /health الآن يختبر قبول Google للمفتاح وقابلية النموذج generateContent دون توليد نص أو استهلاك مخرجات.
 ثم جرّب تحليل صورة من زيارة تجريبية بعد نشر تحديث الواجهة وتسجيل الدخول.
 
 الأمان والخصوصية

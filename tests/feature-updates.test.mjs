@@ -11,6 +11,8 @@ assert.ok(html.includes('destinationBranchSelect') && html.includes('destination
 assert.ok(html.includes('function availableStock(product)') && html.includes('destination_warehouse_id') && html.includes('source_warehouse_id'), 'warehouse balances must decrease at source and increase at destination');
 assert.ok(html.includes('multi-stock-reference') && html.includes('knownStockReferences'), 'stock entry/transfer rows must offer reference suggestions');
 assert.ok(html.includes('drawTimeline') && html.includes('سقي بالماء وحده أو تعطيش حسب احتياج النبتة'), 'fertilizer schedule must show intermediate-day irrigation reminders');
+assert.ok(html.includes('productionByUnit') && html.includes('yieldByUnit'), 'farmer harvest summaries must not add values recorded in different units');
+assert.ok(html.includes('سنوافيكم بالتوصيات المناسبة عند توفر تنبيه مؤكد'), 'no-alert farmer message must not falsely claim an active weather warning');
 assert.ok(html.includes('window.close()') && html.includes('aria-label="إغلاق"'), 'print view must provide a close control');
 for (const rel of ['www/index.html','android/app/src/main/assets/public/index.html']) {
   assert.equal(fs.readFileSync(new URL(rel, root), 'utf8'), html, `${rel} must match the source UI`);

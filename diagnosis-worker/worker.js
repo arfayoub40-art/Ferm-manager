@@ -120,7 +120,32 @@ export default {
     }
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json({ ok: true, configured: !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID), model: env.GEMINI_MODEL || 'gemini-3.5-flash-lite', service: 'farm-manager-diagnosis' }, 200, cors);
+      const configured = !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID);
+      const model = cleanText(env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 80);
+      if (!configured) {
+        return json({ ok: false, configured: false, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', message: 'إعداد مفتاح Gemini أو مشروع Firebase ناقص.' }, 503, cors);
+      }
+      // Do not treat the mere presence of a secret as proof that Google accepts it.
+      // A metadata-only model-list request validates the key without generating content or consuming model output.
+      try {
+        const check = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+          method: 'GET', headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
+          signal: AbortSignal.timeout(8000)
+        });
+        if (!check.ok) {
+          const failure = check.status === 401 || check.status === 400 ? 'مفتاح Gemini غير صالح أو منسوخ بشكل ناقص. أنشئ مفتاحاً جديداً من Google AI Studio ثم حدّث Secret باسم GEMINI_API_KEY.' :
+            check.status === 403 ? 'المفتاح معروف لكن الوصول إلى Gemini API مرفوض. راجع قيود المفتاح وتفعيل Gemini API في مشروع Google.' :
+            `تعذر التحقق من مفتاح Gemini حالياً (HTTP ${check.status}).`;
+          return json({ ok: false, configured: true, geminiKeyValid: false, providerStatus: check.status, model, service: 'farm-manager-diagnosis', message: failure }, 200, cors);
+        }
+        const catalog = await check.json();
+        const models = Array.isArray(catalog.models) ? catalog.models : [];
+        const selected = models.find(item => String(item.name || '') === `models/${model}` || String(item.name || '').endsWith(`/models/${model}`));
+        const modelAvailable = !!selected && (selected.supportedGenerationMethods || []).includes('generateContent');
+        return json({ ok: true, configured: true, geminiKeyValid: true, model, modelAvailable, service: 'farm-manager-diagnosis', message: modelAvailable ? 'مفتاح Gemini صالح والنموذج متاح.' : 'المفتاح صالح، لكن النموذج المحدد غير ظاهر أو لا يدعم generateContent.' }, 200, cors);
+      } catch (error) {
+        return json({ ok: false, configured: true, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', message: 'تعذر الاتصال بخوادم Google للتحقق من المفتاح. تحقق من اتصال الخدمة ثم أعد المحاولة.' }, 200, cors);
+      }
     }
     if (request.method !== 'POST' || url.pathname !== '/diagnose') return json({ error: 'المسار غير موجود.' }, 404, cors);
     if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
@@ -178,7 +203,8 @@ export default {
         const status = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
         const providerMessage = cleanText(result.error?.message || '', 260);
         const message = response.status === 429 ? 'تم بلوغ حد الاستخدام المؤقت لخدمة Gemini. انتظر قليلاً ثم أعد المحاولة.' :
-          response.status === 403 ? 'حساب Gemini أو المشروع غير مخوّل حالياً بتنفيذ التحليل. تحقق من توفر النموذج ومفتاح API في Google AI Studio.' :
+          response.status === 403 ? 'حساب Gemini أو المشروع غير مخوّل حالياً بتنفيذ التحليل. تحقق من قيود المفتاح وتفعيل Gemini API في Google AI Studio.' :
+          response.status === 400 || response.status === 401 ? 'رفضت Google مفتاح Gemini (HTTP ' + response.status + '). افتح فحص الخدمة /health؛ إذا ظهر أن المفتاح غير صالح فأنشئ مفتاحاً جديداً من Google AI Studio وحدّث Secret باسم GEMINI_API_KEY في Cloudflare.' :
           `رفضت خدمة Gemini الطلب (HTTP ${response.status}). ${providerMessage || 'تحقق من إعداد النموذج ومفتاح API ثم أعد المحاولة.'}`;
         return json({ error: message, providerStatus: response.status, model }, status, cors);
       }

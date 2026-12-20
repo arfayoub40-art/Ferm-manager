@@ -65,6 +65,9 @@ globalThis.fetch = async input => {
     return new Response(JSON.stringify({ fields: membership }), { status: 200 });
   }
   if (url.includes('/documents/team_directory/')) return new Response('', { status: 404 });
+  if (url === 'https://generativelanguage.googleapis.com/v1beta/models') {
+    return new Response(JSON.stringify({ models: [{ name: 'models/gemini-3.5-flash-lite', supportedGenerationMethods: ['generateContent'] }] }), { status: 200 });
+  }
   if (url.includes('generativelanguage.googleapis.com')) {
     geminiCalls++;
     return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'نتيجة اختبار' }] } }] }), { status: 200 });
@@ -76,6 +79,11 @@ const request = () => new Request('https://worker.test/diagnose', {
   headers: { Origin: 'http://localhost:8000', Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
   body: JSON.stringify({ images: [{ mimeType: 'image/jpeg', data: 'aGVsbG8=' }], context: { crop: 'قمح' } })
 });
+response = await diagnosis.fetch(new Request('https://worker.test/health'), env);
+const health = await response.json();
+assert.equal(response.status, 200);
+assert.equal(health.geminiKeyValid, true, 'health must validate the Gemini API key, not only secret presence');
+assert.equal(health.modelAvailable, true, 'health must verify configured model availability');
 response = await diagnosis.fetch(request(), env);
 assert.equal(response.status, 200, 'dynamic custom roles with field_visits permission must be allowed');
 assert.equal((await response.json()).analysis, 'نتيجة اختبار');

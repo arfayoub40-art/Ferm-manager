@@ -69,8 +69,9 @@ try {
 
     Write-Host 'Step 4: Check the Worker health endpoint.' -ForegroundColor Yellow
     $health = Invoke-RestMethod -Uri ($workerBaseUrl + '/health') -Method Get -TimeoutSec 30
-    if (-not $health.ok -or -not $health.configured) {
-        throw 'Health check did not return ok=true and configured=true.'
+    if (-not $health.ok -or -not $health.configured -or -not $health.geminiKeyValid -or -not $health.modelAvailable) {
+        $detail = if ($health.message) { $health.message } else { 'Gemini key or model validation failed.' }
+        throw "Gemini validation failed: $detail. Create/copy a valid key from Google AI Studio, update GEMINI_API_KEY with: npx wrangler secret put GEMINI_API_KEY --config .\wrangler.toml, then rerun this script."
     }
 
     $endpoint = $workerBaseUrl + '/diagnose'
