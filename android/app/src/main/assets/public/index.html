@@ -662,6 +662,7 @@ async function startCloudListeners(user){
   });
   // Flush already-pending changes even when the device was online before login.
   setTimeout(()=>flushPendingSync(),1800);
+  if(!window.__farmRetry){const retry=()=>{if(activeUser&&localStorage.getItem(pendingStoreKey())?.length>2)flushPendingSync().catch(e=>console.warn(e));};window.__farmRetry=setInterval(retry,15000);document.addEventListener('visibilitychange',retry);}
 }
 function startApp(){
   if(!firebaseConfigured){showAuthMessage('يمكنك الدخول إلى النسخة المحلية، أو إعداد اتصال Firebase للمزامنة بين الأجهزة.');return;}
@@ -731,9 +732,14 @@ function savePendingSync(k,next,previous=[]){
   for(const [recordId,old] of before)if(!after.has(recordId)){const prior=ops.get(recordId);ops.set(recordId,{type:'delete',id:recordId,_syncUpdatedAt:stamp,baseSyncUpdatedAt:(prior?.baseSyncUpdatedAt ?? (Number(old?._syncUpdatedAt)||0))});}
   if(k==='products')previous.filter(x=>!after.has(String(x.id))).forEach(product=>productImagesCache.filter(im=>im.productId===product.id).forEach(im=>{const recordId=String(im.id),prior=ops.get(recordId);ops.set(recordId,{type:'delete',id:recordId,_syncUpdatedAt:stamp,baseSyncUpdatedAt:(prior?.baseSyncUpdatedAt ?? (Number(im._syncUpdatedAt)||0))});}));
   q[k]={ops:[...ops.values()],...(Array.isArray(existing.legacySnapshot||existing.rows)?{legacySnapshot:existing.legacySnapshot||existing.rows}:{}),...(existing.legacyRowsUnresolved?.length?{legacyRowsUnresolved:existing.legacyRowsUnresolved}:{}),...((existing.legacyDeleteIds||existing.deleteIds||[]).length?{legacyDeleteIds:existing.legacyDeleteIds||existing.deleteIds}:{})};
-  localStorage.setItem(key,JSON.stringify(q));
+  localStorage.setItem(key,JSON.stringify(q));return stamp;
  }catch(e){console.warn('تعذر تسجيل العمليات المعلقة',e);setSyncState('تعذر حفظ قائمة المزامنة على هذا الجهاز؛ صدّر نسخة احتياطية فوراً',false);}
 }
+var farmInflight=new Set();
+function pendingStoreKey(){return 'farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy');}
+function dropOps(key,k,match){try{const q=JSON.parse(localStorage.getItem(key)||'{}'),p=q[k];if(!p||!Array.isArray(p.ops))return;p.ops=p.ops.filter(o=>!match(o));if(!p.ops.length&&!p.legacyDeleteIds?.length&&!p.legacyRowsUnresolved?.length&&!p.legacySnapshot&&!p.rows)delete q[k];localStorage.setItem(key,JSON.stringify(q));}catch(e){console.warn(e);}}
+function ackPending(k,mark){if(!mark)return;farmInflight.delete(mark);dropOps(pendingStoreKey(),k,o=>o._syncUpdatedAt===mark);}
+function sameRecord(a,b){const n=v=>Array.isArray(v)?v.map(n):v&&typeof v==='object'?Object.keys(v).filter(x=>x!=='_syncUpdatedAt').sort().reduce((r,x)=>(r[x]=n(v[x]),r),{}):v;return JSON.stringify(n(a))===JSON.stringify(n(b));}
 async function flushPendingSync(){
  if(!activeUser||!window.firebaseDb||!navigator.onLine||window.__farmFlushing||!companyUid||!activeSeasonId)return;
  if(branchId&&(!await verifyBranchStatus(activeUser,'server')))return;
@@ -768,6 +774,7 @@ async function flushPendingSync(){
    }
    const activePending=q[k]||{},remainingOps=[];
    for(const op of (activePending.ops||[])){
+     if(farmInflight.has(op._syncUpdatedAt)){remainingOps.push(op);continue;}
     const ref=col.doc(String(op.id)),base=Number(op.baseSyncUpdatedAt)||0,stamp=Number(op._syncUpdatedAt)||Date.now()*1000;
     let outcome;try{outcome=await window.firebaseDb.runTransaction(async tx=>{
      const remote=await tx.get(ref),remoteStamp=Number(remote.exists?(remote.data()||{})._syncUpdatedAt:0)||0;
@@ -779,6 +786,7 @@ async function flushPendingSync(){
       return 'done';
      }
      if(op.type==='set'){
+      if(remote.exists&&sameRecord(remote.data(),op.data))return 'done';
       if((remote.exists&&remoteStamp!==base)||(!remote.exists&&base!==0))return 'conflict';
       tx.set(ref,{...op.data,_syncUpdatedAt:stamp});return 'done';
      }
@@ -787,13 +795,12 @@ async function flushPendingSync(){
     }catch(opError){console.warn('فشلت مزامنة عملية',k,op.id,opError);outcome='failed';}
      if(outcome!=='done'){remainingOps.push(op);conflictCount++;}
    }
-   if(remainingOps.length||activePending.legacyDeleteIds?.length||activePending.legacyRowsUnresolved?.length)q[k]={ops:remainingOps,...(activePending.legacyDeleteIds?.length?{legacyDeleteIds:activePending.legacyDeleteIds}:{}),...(activePending.legacyRowsUnresolved?.length?{legacyRowsUnresolved:activePending.legacyRowsUnresolved}:{})};
-   else delete q[k];
-   localStorage.setItem(key,JSON.stringify(q));
+   const left=new Set(remainingOps.map(o=>o.id+'|'+o._syncUpdatedAt)),sent=new Set((activePending.ops||[]).map(o=>o.id+'|'+o._syncUpdatedAt).filter(x=>!left.has(x)));
+   dropOps(key,k,o=>sent.has(o.id+'|'+o._syncUpdatedAt));
   }
   const auditKey='farm_pending_audit_'+(companyUid||'local'),auditQueue=JSON.parse(localStorage.getItem(auditKey)||'[]');
   if(auditQueue.length){const ref=auditRef();if(ref){for(let i=0;i<auditQueue.length;i+=400){const batch=window.firebaseDb.batch();auditQueue.slice(i,i+400).forEach(log=>batch.set(ref.doc(log.id),log));await batch.commit();}localStorage.removeItem(auditKey);}}
-  const remaining=Object.keys(q).length;
+  const remaining=Object.keys(JSON.parse(localStorage.getItem(key)||'{}')).length;
   if(!remaining)setSyncState('متصل — تمت مزامنة البيانات المعلقة',true);
   else if(conflictCount)setSyncState('توقفت مزامنة '+conflictCount+' عملية بسبب تعارض أو رفض الصلاحية؛ بقيت محفوظة على هذا الجهاز',false);
   else setSyncState('توجد عمليات قديمة أو متعارضة من إصدار سابق تحتاج مراجعة؛ لم نستبدل أو نحذف سجلات تلقائياً',false);
@@ -827,6 +834,7 @@ function put(k,a,options={}){
  farmCache[k]=next;cacheLocal(k,next);
  if(activeUser&&window.firebaseDb){
   if(!navigator.onLine){savePendingSync(k,next,previous);setSyncState('دون اتصال — حُفظت التغييرات محلياً وبانتظار المزامنة',false);return Promise.resolve(false);}
+  const mark=options.skipQueue?0:savePendingSync(k,next,previous);if(mark)farmInflight.add(mark);
   const col=getSeasonCollectionsRef().doc(k).collection('records'),jobs=[],auditRecords=[],actor=window.firebaseAuth?.currentUser,stamp=Date.now()*1000+Math.floor(Math.random()*1000);
   const audit=(action,item,old)=>{if(!auditRef()||!actor)return;const logId=id();auditRecords.push({id:logId,collection:k,recordId:String(item?.id||old?.id||''),action,actorUid:actor.uid,actorEmail:actor.email||'',actorRole:currentRole,companyUid,seasonId:activeSeasonId||'legacy',at:new Date().toISOString(),summary:{name:item?.name||item?.farmer||item?.product||old?.name||old?.farmer||old?.product||'',order_number:item?.order_number||old?.order_number||null}});};
   for(const item of next){const key=String(item.id),old=before.get(key);if(!old){jobs.push(col.doc(key).set({...item,_syncUpdatedAt:stamp}));audit('create',item);continue;}
@@ -836,7 +844,7 @@ function put(k,a,options={}){
   }
   for(const old of previous)if(!after.has(String(old.id))&&(!protectedCollection||explicitDeleteIds.has(String(old.id)))){const ref=col.doc(String(old.id)),knownStamp=Number(old._syncUpdatedAt)||0;jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists)return;const remoteData=remote.data()||{},remoteStamp=Number(remoteData._syncUpdatedAt)||0;if(remoteStamp!==knownStamp)throw new Error('sync-conflict');if(protectedCollection)tx.set(ref,{...remoteData,id:String(old.id),_deleted:true,_deletedAt:new Date().toISOString(),_deletedBy:activeUser?.uid||null,_syncUpdatedAt:stamp});else tx.delete(ref);}));audit('delete',null,old);}
   if(k==='products')previous.filter(x=>!after.has(String(x.id))).forEach(product=>productImagesCache.filter(im=>im.productId===product.id).forEach(im=>{const ref=col.doc(String(im.id)),knownStamp=Number(im._syncUpdatedAt)||0;jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists)return;const remoteStamp=Number((remote.data()||{})._syncUpdatedAt)||0;if(remoteStamp!==knownStamp)throw new Error('sync-conflict');tx.delete(ref);}));}));
-  return Promise.all(jobs).then(async()=>{if(auditRecords.length){try{const ref=auditRef();await Promise.all(auditRecords.map(log=>ref.doc(log.id).set(log)));}catch(auditError){console.error('تعذر تسجيل بعض أحداث التدقيق',auditError);try{const auditKey='farm_pending_audit_'+(companyUid||'local');const pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}setSyncState('تم حفظ البيانات ومزامنتها؛ توجد أحداث تدقيق بانتظار المزامنة',false);}}return true;}).catch(e=>{console.error('Firestore save '+k,e);if(e&&e.code==='permission-denied'){farmCache[k]=previous;cacheLocal(k,previous);if(branchId){branchAccess='suspended';showBranchLock();}setSyncState('رفض Firestore العملية — لم تُحفظ محلياً ولم تُضف إلى قائمة المزامنة',false);return false;}if(!options.skipQueue){savePendingSync(k,next,previous);if(protectedCollection&&explicitDeleteIds.size){farmCache[k]=get(k).filter(row=>!explicitDeleteIds.has(String(row.id)));cacheLocal(k,farmCache[k]);}if(auditRecords.length){try{const auditKey='farm_pending_audit_'+(companyUid||'local'),pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}}}setSyncState('تعذرت المزامنة — حُفظت التغييرات محلياً وستُعاد محاولة إرسال السجلات المتغيرة فقط',false);return false});
+  return Promise.all(jobs).then(async()=>{ackPending(k,mark);if(auditRecords.length){try{const ref=auditRef();await Promise.all(auditRecords.map(log=>ref.doc(log.id).set(log)));}catch(auditError){console.error('تعذر تسجيل بعض أحداث التدقيق',auditError);try{const auditKey='farm_pending_audit_'+(companyUid||'local');const pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}setSyncState('تم حفظ البيانات ومزامنتها؛ توجد أحداث تدقيق بانتظار المزامنة',false);}}return true;}).catch(e=>{console.error('Firestore save '+k,e);farmInflight.delete(mark);if(e&&e.code==='permission-denied')ackPending(k,mark);if(e&&e.code==='permission-denied'){farmCache[k]=previous;cacheLocal(k,previous);if(branchId){branchAccess='suspended';showBranchLock();}setSyncState('رفض Firestore العملية — لم تُحفظ محلياً ولم تُضف إلى قائمة المزامنة',false);return false;}if(!options.skipQueue){savePendingSync(k,next,previous);if(protectedCollection&&explicitDeleteIds.size){farmCache[k]=get(k).filter(row=>!explicitDeleteIds.has(String(row.id)));cacheLocal(k,farmCache[k]);}if(auditRecords.length){try{const auditKey='farm_pending_audit_'+(companyUid||'local'),pending=JSON.parse(localStorage.getItem(auditKey)||'[]');localStorage.setItem(auditKey,JSON.stringify([...pending,...auditRecords].slice(-1000)));}catch{}}}setSyncState('تعذرت المزامنة — حُفظت التغييرات محلياً وستُعاد محاولة إرسال السجلات المتغيرة فقط',false);return false});
  }
  return Promise.resolve(true);
 }
