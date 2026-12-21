@@ -1202,7 +1202,26 @@ async function tasksView(){
  }catch(e){$('tasksContent').textContent='تعذر تحميل المهام. تحقق من اتصال Firebase وقواعد Firestore: '+e.message}
 }
 
-function farmerKey(v){return String(v||'').normalize('NFKC').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/[\s\u00A0]+/g,' ').trim().toLocaleLowerCase('ar');}
+// مفتاح موحّد لاسم الفلاح: يتجاهل الحركات والهمزات والتاء المربوطة والمسافات (عبد الناصر = عبدالناصر)
+// وترتيب الاسم واللقب إن طابق فلاحاً واحداً مسجلاً؛ فتتوحد الطلبيات والتوزيعات لنفس الفلاح.
+function farmerLooseText(v){return String(v||'').normalize('NFKC').replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g,'').replace(/[\u064B-\u065F\u0670\u0640]/g,'').replace(/[أإآٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه').replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/[\u0660-\u0669]/g,d=>String(d.charCodeAt(0)-0x660)).replace(/[^\p{L}\p{N}\s]/gu,' ').replace(/[\s\u00A0]+/g,' ').trim().toLocaleLowerCase('ar');}
+function farmerSortedTokens(v){const t=farmerLooseText(v).split(' ').filter(Boolean),out=[];for(let i=0;i<t.length;i++){if(t[i]==='عبد'&&t[i+1]){out.push(t[i]+t[i+1]);i++;}else out.push(t[i]);}return out.sort().join('|');}
+let __farmerKeyMaps={src:null,len:-1,first:null,exact:new Map(),sorted:new Map()};
+function farmerKeyMaps(){
+ let list=[];try{list=get('farmers');}catch(e){}
+ if(__farmerKeyMaps.src===list&&__farmerKeyMaps.len===list.length&&__farmerKeyMaps.first===list[0])return __farmerKeyMaps;
+ const exact=new Map(),sorted=new Map();
+ for(const f of list){const c=farmerLooseText(f&&f.name).replace(/ /g,'');if(!c)continue;exact.set(c,c);const st=farmerSortedTokens(f.name),prev=sorted.get(st);if(prev===undefined)sorted.set(st,c);else if(prev!==c)sorted.set(st,null);}
+ __farmerKeyMaps={src:list,len:list.length,first:list[0],exact,sorted};return __farmerKeyMaps;
+}
+let __fkCache={maps:null,map:new Map()};
+function farmerKey(v){
+ const m=farmerKeyMaps();if(__fkCache.maps!==m){__fkCache={maps:m,map:new Map()};}
+ const raw=typeof v==='string'?v:String(v==null?'':v),cached=__fkCache.map.get(raw);if(cached!==undefined)return cached;
+ const c=farmerLooseText(raw).replace(/ /g,'');let out='';
+ if(c){out=m.exact.has(c)?c:(m.sorted.get(farmerSortedTokens(raw))||c);}
+ if(__fkCache.map.size>5000)__fkCache.map.clear();__fkCache.map.set(raw,out);return out;
+}
 function findFarmerByName(name){const key=farmerKey(name);return get('farmers').find(f=>farmerKey(f.name)===key)||null;}
 function farmerCodeNext(){const nums=get('farmers').map(f=>{const m=String(f.code||'').trim().match(/^(\d+)$/);return m?Number(m[1]):0;});return String(Math.max(0,...nums)+1);}
 function farmerListMarkup(){return get('farmers').map(f=>`<option value="${esc(f.name||'')}" label="${esc([f.code,f.phone,f.commune].filter(Boolean).join(' — '))}"></option>`).join('');}
@@ -1588,7 +1607,7 @@ function orderLinesEditor(editOrderNumber=null,editFarmer=null){
    <p id="msg" class="hint"></p>
   </form>
  </div>
- <div class="panel"><div class="toolbar"><input id="search" placeholder="ابحث في تفاصيل الطلبيات..."><button class="btn light" id="refresh" type="button">تحديث</button></div><div id="records" class="tablewrap"></div></div>`;
+ <div class="panel"><div class="toolbar"><input id="search" placeholder="ابحث في تفاصيل الطلبيات..."><button class="btn light" id="refresh" type="button">تحديث</button><button class="btn light" id="reconcileOrders" type="button" title="يوحّد كتابة أسماء الفلاحين في الطلبيات والتوزيعات حسب قائمة الفلاحين">🛠️ فحص وإصلاح تناسق الأسماء</button></div><div id="records" class="tablewrap"></div></div>`;
  const form=$('orderLinesForm'),rows=$('orderProductRows'),orderInput=form.elements.order_number,farmerInput=form.elements.farmer,dateInput=form.elements.date;
  const syncOrderHeader=()=>{const linked=orderForNumber(orderInput.value.trim());if(!linked)return;if(!farmerInput.value.trim())farmerInput.value=linked.farmer||'';if(linked.date)dateInput.value=linked.date;};
  orderInput.addEventListener('change',syncOrderHeader);orderInput.addEventListener('input',syncOrderHeader);
@@ -1671,7 +1690,7 @@ function distributionEditor(){
    <p id="msg" class="hint"></p>
   </form>
  </div>
- <div class="panel" id="distributionListPanel"><h3>قائمة الفلاحين والتوزيعات</h3><div class="toolbar"><input id="search" placeholder="ابحث برقم الطلبية أو التاريخ أو اسم الفلاح..."><button class="btn light" id="refresh" type="button">تحديث</button></div><div id="distributionFarmerList"></div></div>
+ <div class="panel" id="distributionListPanel"><h3>قائمة الفلاحين والتوزيعات</h3><div class="toolbar"><input id="search" placeholder="ابحث برقم الطلبية أو التاريخ أو اسم الفلاح..."><button class="btn light" id="refresh" type="button">تحديث</button><button class="btn light" id="reconcileOrders" type="button" title="يوحّد كتابة أسماء الفلاحين في الطلبيات والتوزيعات حسب قائمة الفلاحين">🛠️ فحص وإصلاح تناسق الأسماء</button></div><div id="distributionFarmerList"></div></div>
  <div id="distributionDetail" style="display:none"></div>
  <div id="distributionSummary">${renderProductTotals('distributions',get('distributions'))}</div>`;
  const rows=$('distributionProductRows');$('distributionForm').addEventListener('input',()=>{$('distributionForm').dataset.dirty='true'});let rowCounter=0;
@@ -1814,7 +1833,7 @@ function productCardView(recordId){
  const p=get('products').find(x=>String(x.id)===String(recordId));if(!p){active='products';render();return;}
  const key=x=>productRecordKey(x)===productRecordKey({product:p.name,product_code:p.code}),unit=p.unit||'بدون وحدة';
  const entries=get('entries').filter(key),dists=get('distributions').filter(key),exits=get('exits').filter(key),lines=get('order_lines').filter(key);
- const sameUnit=x=>normalizedUnit(x)===String(p.unit||'').trim().toLowerCase();const requested=lines.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0),distributed=dists.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0),stock=(Number(p.opening)||0)+entries.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0)-dists.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0)-exits.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0);
+ const sameUnit=x=>normalizedUnit(x)===String(p.unit||'').trim().toLowerCase();const requested=lines.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0),distributed=dists.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0),stock=availableStock(p);
  const table=(headers,rows)=>`<div class="tablewrap"><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??'—'}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${headers.length}" class="empty">لا توجد حركات مرتبطة</td></tr>`}</tbody></table></div>`;
  const farmerRemainders=(()=>{if(!canSee('order_lines')||!canSee('distributions'))return [];const groups=new Map();for(const line of lines.filter(sameUnit)){const name=String(line.farmer||'').trim()||'غير محدد';const fk=farmerKey(name);const k=fk+'|'+normalizedUnit(line);if(!groups.has(k))groups.set(k,{farmer:name,requested:0,distributed:0,unit:line.unit||unit});groups.get(k).requested+=Number(line.quantity)||0;}for(const dist of dists.filter(sameUnit)){const name=String(dist.farmer||'').trim()||'غير محدد';const fk=farmerKey(name);const k=fk+'|'+normalizedUnit(dist);if(!groups.has(k))groups.set(k,{farmer:name,requested:0,distributed:0,unit:dist.unit||unit});groups.get(k).distributed+=Number(dist.quantity)||0;}return [...groups.values()].map(x=>({...x,remaining:Math.max(0,x.requested-x.distributed)})).sort((a,b)=>a.farmer.localeCompare(b.farmer,'ar'));})();
  const image=productImagesCache.find(x=>x.productId===p.id);
@@ -1860,7 +1879,7 @@ function editor(k){
    if(isVisit&&['pests','treatment','treatment_dose_per_ha','treatment_dose_unit'].includes(key))return `<div class="field" data-treatment-field><label>${label}</label>${type.startsWith('select:')?`<select name="${key}"><option value="">اختياري</option>${type.slice(7).split(',').map(v=>`<option>${v}</option>`).join('')}</select>`:`<input name="${key}" type="${type}" ${type==='number'?'step="any"':''}>`}</div>`;
    if(isVisit&&key==='treatment_dose_unit')return `<div class="field"><label>${label}</label><select name="${key}"><option value="">اختر الوحدة</option>${type.slice(7).split(',').map(v=>`<option>${v}</option>`).join('')}</select></div>`;
    return `<div class="field"><label>${label}</label>${type.startsWith('select:')?`<select name="${key}"><option value="">اختياري</option>${type.slice(7).split(',').map(v=>`<option>${v}</option>`).join('')}</select>`:type==='file'?`<input name="${key}" type="file" accept="image/*">`:key==='yield'?`<input name="${key}" type="number" step="any">`:`<input name="${key}" type="${type}" ${type==='number'?'step="any"':''} ${key==='product_code'?'readonly title="يُملأ تلقائياً"':''}>`}</div>`;
-  }).join('')}${k==='farmer_files'?`<div class="field" style="grid-column:1/-1"><label for="farmerFileAttachments">📎 صور وثائق الفلاح</label><div class="toolbar"><label class="btn light" for="farmerFileAttachments">🖼️ اختيار صور الوثائق</label><label class="btn light" for="farmerFileCamera">📷 تصوير وثيقة</label></div><input id="farmerFileAttachments" name="attachments" type="file" accept="image/*" multiple hidden><input id="farmerFileCamera" type="file" accept="image/*" capture="environment" hidden><div id="farmerFilePreview" class="hint">لم يتم اختيار صور بعد.</div><small class="hint">يمكن إرفاق حتى 4 صور في السجل الواحد. تُحفظ الصور ضمن أرشيف الفلاح وتظهر على الأجهزة المتزامنة.</small></div>`:''}${isVisit?`<div class="field" style="grid-column:1/-1"><label>صور قطعة الأرض / المحصول</label><div class="toolbar"><label class="btn light" for="visitGallery">🖼️ اختيار عدة صور من المعرض</label><label class="btn light" for="visitCamera">📷 تصوير مباشر من القطعة</label></div><input id="visitGallery" type="file" accept="image/*" multiple hidden><input id="visitCamera" type="file" accept="image/*" capture="environment" multiple hidden><div id="visitPhotoPreview" class="hint">لم يتم اختيار صور بعد.</div><small class="hint">يمكن إرفاق حتى 10 صور لكل زيارة. يمكنك معاينتها وحذف أي صورة قبل الحفظ.</small></div><div class="field" style="grid-column:1/-1"><section class="panel" style="margin:0"><h3>🧠 مساعد التشخيص الزراعي</h3><p class="hint">سيُستخدم لتحليل صور الزيارة واقتراح الأمراض أو الإجهادات المحتملة. لا يعتمد التشخيص تلقائياً؛ المهندس يراجع الصور ويحدد الحالة النهائية.</p><p class="hint" id="visitAiStatus">يمكن حفظ الزيارة دون صور. لتحليل الصور، اختر صوراً واضحة ثم اضغط تحليل الصور؛ يلزم نشر خدمة التشخيص الخلفية مرة واحدة.</p><button type="button" class="btn light" id="runVisitDiagnosis">🧠 تحليل الصور بالذكاء الاصطناعي</button><div id="visitAiResult" class="hint" style="white-space:pre-wrap;line-height:1.8;margin-top:10px"></div><small class="hint">الصور المرسلة للتحليل تُعالج عبر Gemini من Google ولا تُحفظ في خدمة التشخيص. عند استخدام الطبقة المجانية، قد تستخدم Google البيانات لتحسين منتجاتها؛ لا ترسل صوراً أو معلومات شخصية حساسة.</small></section></div><div class="field" style="grid-column:1/-1"><section class="panel" style="margin:0"><h3>🛰️ مؤشر صحة النبات NDVI</h3><p class="hint">سيعرض المؤشر حالة الغطاء النباتي للقطعة من صور الأقمار الصناعية، مع تاريخ القياس ونسبة الغيوم. يتطلب تحديد حدود القطعة على الخريطة وربط خدمة الأقمار الصناعية.</p><p class="hint" id="visitNdviStatus">NDVI غير متاح لهذه القطعة حالياً؛ لا توجد نتيجة أقمار صناعية مرتبطة بها.</p></section></div>`:''}<div style="align-self:end"><button class="btn">حفظ</button></div></form><p id="msg" class="hint"></p></div><div class="panel"><div class="toolbar"><input id="search" placeholder="ابحث في السجلات..."><button class="btn light" id="refresh">تحديث</button></div><div id="records" class="tablewrap"></div></div>`;
+  }).join('')}${k==='farmer_files'?`<div class="field" style="grid-column:1/-1"><label for="farmerFileAttachments">📎 صور وثائق الفلاح</label><div class="toolbar"><label class="btn light" for="farmerFileAttachments">🖼️ اختيار صور الوثائق</label><label class="btn light" for="farmerFileCamera">📷 تصوير وثيقة</label></div><input id="farmerFileAttachments" name="attachments" type="file" accept="image/*" multiple hidden><input id="farmerFileCamera" type="file" accept="image/*" capture="environment" hidden><div id="farmerFilePreview" class="hint">لم يتم اختيار صور بعد.</div><small class="hint">يمكن إرفاق حتى 4 صور في السجل الواحد. تُحفظ الصور ضمن أرشيف الفلاح وتظهر على الأجهزة المتزامنة.</small></div>`:''}${isVisit?`<div class="field" style="grid-column:1/-1"><label>صور قطعة الأرض / المحصول</label><div class="toolbar"><label class="btn light" for="visitGallery">🖼️ اختيار عدة صور من المعرض</label><label class="btn light" for="visitCamera">📷 تصوير مباشر من القطعة</label></div><input id="visitGallery" type="file" accept="image/*" multiple hidden><input id="visitCamera" type="file" accept="image/*" capture="environment" multiple hidden><div id="visitPhotoPreview" class="hint">لم يتم اختيار صور بعد.</div><small class="hint">يمكن إرفاق حتى 10 صور لكل زيارة. يمكنك معاينتها وحذف أي صورة قبل الحفظ.</small></div><div class="field" style="grid-column:1/-1"><section class="panel" style="margin:0"><h3>🧠 مساعد التشخيص الزراعي</h3><p class="hint">سيُستخدم لتحليل صور الزيارة واقتراح الأمراض أو الإجهادات المحتملة. لا يعتمد التشخيص تلقائياً؛ المهندس يراجع الصور ويحدد الحالة النهائية.</p><p class="hint" id="visitAiStatus">يمكن حفظ الزيارة دون صور. لتحليل الصور، اختر صوراً واضحة ثم اضغط تحليل الصور؛ يلزم نشر خدمة التشخيص الخلفية مرة واحدة.</p><button type="button" class="btn light" id="runVisitDiagnosis">🧠 تحليل الصور بالذكاء الاصطناعي</button><div id="visitAiResult" class="hint" style="white-space:pre-wrap;line-height:1.8;margin-top:10px"></div><small class="hint">الصور المرسلة للتحليل تُعالج عبر Gemini من Google ولا تُحفظ في خدمة التشخيص. عند استخدام الطبقة المجانية، قد تستخدم Google البيانات لتحسين منتجاتها؛ لا ترسل صوراً أو معلومات شخصية حساسة.</small></section></div><div class="field" style="grid-column:1/-1"><section class="panel" style="margin:0"><h3>🛰️ مؤشر صحة النبات NDVI</h3><p class="hint">سيعرض المؤشر حالة الغطاء النباتي للقطعة من صور الأقمار الصناعية، مع تاريخ القياس ونسبة الغيوم. يتطلب تحديد حدود القطعة على الخريطة وربط خدمة الأقمار الصناعية.</p><p class="hint" id="visitNdviStatus">NDVI غير متاح لهذه القطعة حالياً؛ لا توجد نتيجة أقمار صناعية مرتبطة بها.</p></section></div>`:''}<div style="align-self:end"><button class="btn">حفظ</button></div></form><p id="msg" class="hint"></p></div><div class="panel"><div class="toolbar"><input id="search" placeholder="ابحث في السجلات..."><button class="btn light" id="refresh">تحديث</button>${['products','entries','exits','distributions'].includes(k)?'<button class="btn light" id="dataHealth" type="button">🔍 فحص سلامة البيانات</button>':''}</div><div id="records" class="tablewrap"></div></div>`;
  const form=$('form');
  if(k==='exits'){
   const branchSelect=$('destinationBranchSelect'),branchStatus=$('destinationBranchStatus');
@@ -2081,7 +2100,7 @@ function editor(k){
    ['sowing_date','seed_quality','seed_generation','seed_dose_per_ha','sowing_method','seed_quality_new','seed_generation_new'].forEach(key=>delete obj[key]);
   }else if(!obj.photo||obj.photo instanceof File)obj.photo=null;
   if(k==='products'&&!String(obj.code||'').trim())obj.code=productCodeNext();
-  if(k==='farmers'&&!String(obj.code||'').trim())obj.code=farmerCodeNext();
+  if(k==='farmers')obj.code=farmerCodeNext();
   if(obj.unit==='Autre'&&obj.unit_other)obj.unit=obj.unit_other;delete obj.unit_other;
   if(['entries','exits'].includes(k)){
    const transactionId=id(),createdAt=new Date().toISOString(),records=[];
@@ -2103,7 +2122,7 @@ function editor(k){
   obj.id=id();obj.createdAt=new Date().toISOString();for(let x in obj)if(obj[x]==='')obj[x]=null;
   if(k==='farmers'&&get(k).some(x=>farmerKey(x.name)===farmerKey(obj.name))){if(!confirm('يوجد فلاح بنفس الاسم. هل تريد تسجيله على أي حال؟'))return;}
   if(k==='products'&&get(k).some(x=>farmerKey(x.name)===farmerKey(obj.name))){$('msg').textContent='هذا المنتج مسجل مسبقاً. اختره من قائمة المنتجات في سجل العملية.';return;}
-  let a=get(k);a.unshift(obj);const saved=await put(k,a);form.reset();form.dataset.dirty='false';if(k==='farmer_files'){selectedFarmerDocs=[];syncFarmerDocs();}if(unitOther)unitOther.hidden=true;if(k==='land_plots'){['plotSeedQualityOther','plotSeedGenerationOther'].forEach(x=>$(x)?.classList.add('hidden'));}if(isVisit){form.elements.date.value=localToday();['seed_quality','seed_generation'].forEach(k=>form.elements[k]?.dispatchEvent(new Event('change')));form.querySelectorAll('[data-harvest-field]').forEach(el=>el.classList.add('hidden'));form.elements.plot_code.innerHTML='<option value="">اختر الفلاح أولاً (اختياري)</option>';form.elements.plot_code.disabled=true;updateVisitStageFields();visitSelectedFiles=[];visitDiagnosisResult=null;syncVisitFileInputs();$('visitPhotoPreview').textContent='لم يتم اختيار صور بعد.';if($('visitAiResult'))$('visitAiResult').textContent='';if($('visitAiStatus'))$('visitAiStatus').textContent='اختر صوراً واضحة للمحصول ثم اضغط تحليل الصور.';} $('msg').textContent=saved?'تم حفظ المعلومات ومزامنتها بنجاح.':'تم حفظ المعلومات محلياً، لكن تعذرت مزامنتها مع Firebase. لا تحذف بيانات التطبيق؛ تحقق من الاتصال ثم أعد المزامنة.';load(k)
+  let a=get(k);a.unshift(obj);const saved=await put(k,a);form.reset();if(k==='farmers'&&form.elements.code)form.elements.code.value=farmerCodeNext();form.dataset.dirty='false';if(k==='farmer_files'){selectedFarmerDocs=[];syncFarmerDocs();}if(unitOther)unitOther.hidden=true;if(k==='land_plots'){['plotSeedQualityOther','plotSeedGenerationOther'].forEach(x=>$(x)?.classList.add('hidden'));}if(isVisit){form.elements.date.value=localToday();['seed_quality','seed_generation'].forEach(k=>form.elements[k]?.dispatchEvent(new Event('change')));form.querySelectorAll('[data-harvest-field]').forEach(el=>el.classList.add('hidden'));form.elements.plot_code.innerHTML='<option value="">اختر الفلاح أولاً (اختياري)</option>';form.elements.plot_code.disabled=true;updateVisitStageFields();visitSelectedFiles=[];visitDiagnosisResult=null;syncVisitFileInputs();$('visitPhotoPreview').textContent='لم يتم اختيار صور بعد.';if($('visitAiResult'))$('visitAiResult').textContent='';if($('visitAiStatus'))$('visitAiStatus').textContent='اختر صوراً واضحة للمحصول ثم اضغط تحليل الصور.';} $('msg').textContent=saved?'تم حفظ المعلومات ومزامنتها بنجاح.':'تم حفظ المعلومات محلياً، لكن تعذرت مزامنتها مع Firebase. لا تحذف بيانات التطبيق؛ تحقق من الاتصال ثم أعد المزامنة.';load(k)
   }catch(err){
    console.error('Farm Manager form save failed ('+k+'):',err);
    if(message)message.textContent='تعذر حفظ السجل: '+(err&&err.message?err.message:'حدث خطأ غير معروف')+'. لم يتم تأكيد الحفظ؛ تحقق من السجل قبل إعادة المحاولة.';
@@ -2163,7 +2182,7 @@ function load(k){
   if(raw===null)return;
   const changed={...obj};
   changed[key]=raw===''?null:(type==='number'?Number(raw):raw);
-  if(k==='products'&&key==='current_stock'){const p= obj, unit=normalizedUnit({product:p.name,product_code:p.code,unit:p.unit});const matches=x=>productRecordKey(x)===productRecordKey({product:p.name,product_code:p.code})&&normalizedUnit(x)===unit;const incoming=get('entries').filter(matches).reduce((n,x)=>n+(Number(x.quantity)||0),0);const outgoing=get('distributions').filter(matches).reduce((n,x)=>n+(Number(x.quantity)||0),0)+get('exits').filter(matches).reduce((n,x)=>n+(Number(x.quantity)||0),0);changed.opening=Number(raw)-incoming+outgoing;delete changed.current_stock;}
+  if(k==='products'&&key==='current_stock'){const p= obj, unit=normalizedUnit({product:p.name,product_code:p.code,unit:p.unit});const matches=x=>productRecordKey(x)===productRecordKey({product:p.name,product_code:p.code})&&normalizedUnit(x)===unit;const movement=availableStock(p)-(Number(p.opening)||0);changed.opening=Number(raw)-movement;delete changed.current_stock;}
   if(type==='number'&&raw!==''&&!Number.isFinite(k==='products'&&key==='current_stock'?Number(raw):changed[key])){alert('أدخل رقماً صحيحاً.');return;}
   if(k==='order_lines'){
    const ord=orderForNumber(changed.order_number),master=findProductByName(changed.product||'');
@@ -2309,13 +2328,12 @@ function showFarmUpdatePrompt(version, onUpdate, message='يتوفر تحديث 
  if(document.getElementById('farmUpdatePrompt'))return;
  const overlay=document.createElement('div');overlay.id='farmUpdatePrompt';overlay.style.cssText='position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.58);display:flex;align-items:center;justify-content:center;padding:18px';
  const panel=document.createElement('div');panel.style.cssText='width:min(420px,100%);background:#fff;color:#183426;border-radius:16px;padding:22px;box-shadow:0 12px 42px rgba(0,0,0,.25);text-align:center;font-family:Tahoma,Arial,sans-serif';
- const title=document.createElement('h3');title.textContent='يتوفر تحديث جديد';title.style.cssText='margin:0 0 10px;font-size:20px';
- const detail=document.createElement('p');detail.textContent=message+' الإصدار: '+version;detail.style.cssText='line-height:1.7;margin:0 0 18px';
+ const title=document.createElement('h3');title.textContent='🔄 تحديث إجباري للتطبيق';title.style.cssText='margin:0 0 10px;font-size:20px';
+ const detail=document.createElement('p');detail.textContent=message+' الإصدار: '+version;detail.style.cssText='line-height:1.7;margin:0 0 18px';overlay.style.zIndex='2147483600';
  const actions=document.createElement('div');actions.style.cssText='display:flex;gap:10px;justify-content:center;flex-wrap:wrap';
- const later=document.createElement('button');later.type='button';later.textContent='لاحقاً';later.style.cssText='border:1px solid #9aa99f;background:#f3f6f4;color:#183426;border-radius:9px;padding:11px 20px;font-weight:700';
- const now=document.createElement('button');now.type='button';now.textContent='تحديث الآن';now.style.cssText='border:0;background:#176b43;color:#fff;border-radius:9px;padding:11px 20px;font-weight:700';
- later.onclick=()=>overlay.remove();now.onclick=async()=>{now.disabled=true;now.textContent='جارٍ التحضير…';try{await onUpdate();}catch(error){now.disabled=false;now.textContent='إعادة المحاولة';console.error('Farm update prompt:',error);}};
- actions.append(later,now);panel.append(title,detail,actions);overlay.appendChild(panel);document.body.appendChild(overlay);
+ const now=document.createElement('button');now.type='button';now.textContent='تحديث الآن';now.style.cssText='border:0;background:#176b43;color:#fff;border-radius:12px;padding:14px 26px;font-weight:700;font-size:18px;width:100%';
+ now.textContent='🔄 تحديث الآن';now.onclick=async()=>{now.disabled=true;now.textContent='جارٍ التحضير…';try{const r=await onUpdate();if(r&&r.status){now.disabled=false;now.textContent='🔄 إعادة المحاولة / فتح المثبت';}}catch(error){now.disabled=false;now.textContent='🔄 إعادة المحاولة';console.error('Farm update prompt:',error);}};
+ actions.append(now);panel.append(title,detail,actions);overlay.appendChild(panel);document.body.appendChild(overlay);
 }
 async function checkFarmWebUpdate(){
  const cap=window.Capacitor;
@@ -2325,8 +2343,7 @@ async function checkFarmWebUpdate(){
   if(!response.ok)return {available:false};
   const data=await response.json();const latest=String(data.version||'').trim();
   if(!latest||compareFarmVersions(latest,FARM_APP_VERSION)<=0)return {available:false,latest};
-  const key='farm_web_update_prompted_version';
-  if(sessionStorage.getItem(key)!==latest){sessionStorage.setItem(key,latest);showFarmUpdatePrompt(latest,async()=>{location.reload();},'تم نشر واجهة أحدث. أعد تحميل الصفحة لتطبيق التحديث.');}
+  showFarmUpdatePrompt(latest,async()=>{try{if(window.caches){const n=await caches.keys();await Promise.all(n.filter(x=>x.startsWith('farm-manager-')).map(x=>caches.delete(x)));}const rs=await navigator.serviceWorker?.getRegistrations?.();if(rs)await Promise.all(rs.map(r=>r.update().catch(()=>{})));}catch(e){}const u=new URL(location.href);u.searchParams.set('_u',String(Date.now()));location.replace(u.toString());},'تم نشر نسخة أحدث من التطبيق. التحديث إجباري للمتابعة.');
   return {available:true,latest};
  }catch(error){return {available:false,error};}
 }
@@ -2334,7 +2351,7 @@ async function startFarmAppUpdate(url,version=''){
  const status=document.getElementById('updateStatus');
  const cap=window.Capacitor, native=!!(cap&&typeof cap.isNativePlatform==='function'&&cap.isNativePlatform());
  if(native){
-  const updater=cap.Plugins?.FarmUpdater;
+  let updater=cap.Plugins?.FarmUpdater;if(!updater&&typeof cap.registerPlugin==='function'){try{updater=window.__farmUpdaterProxy||(window.__farmUpdaterProxy=cap.registerPlugin('FarmUpdater'));}catch(e){}}
   if(updater&&typeof updater.downloadAndInstall==='function'){
    if(status)status.textContent='جارٍ بدء تنزيل التحديث داخل التطبيق…';
    try{
@@ -2366,8 +2383,7 @@ async function checkFarmAppUpdate(options={}){
   if(!asset)throw new Error('يتوفر إصدار '+latest+' لكن ملف APK غير مرفق به في GitHub Release.');
   if(status)status.textContent='يتوفر تحديث جديد: '+latest+' — اضغط «تنزيل التحديث». يرجى إبقاء التطبيق مفتوحاً أثناء التنزيل.';
   if(link){link.href=asset.browser_download_url;link.classList.remove('hidden');link.onclick=async e=>{e.preventDefault();try{await startFarmAppUpdate(asset.browser_download_url,latest);}catch(err){console.error('Farm app update:',err);}};}
-  const seen=localStorage.getItem('farm_update_prompted_version')||'';
-  if(silent&&seen!==latest){localStorage.setItem('farm_update_prompted_version',latest);showFarmUpdatePrompt(latest,()=>startFarmAppUpdate(asset.browser_download_url,latest),'يتوفر إصدار Android جديد من FARM MANAGER DZ. يمكنك تنزيله وتثبيته الآن أو اختيار لاحقاً.');}
+  showFarmUpdatePrompt(latest,()=>startFarmAppUpdate(asset.browser_download_url,latest),'يتوفر إصدار Android جديد من FARM MANAGER DZ. التحديث إجباري للمتابعة.');
   return {available:true,latest,url:asset.browser_download_url};
  }catch(err){if(status&&!silent)status.textContent=err.message||'تعذر فحص التحديث حالياً.';if(!silent)alert(err.message||'تعذر فحص التحديث حالياً.');return {available:false,error:err};}
 }
@@ -2429,14 +2445,16 @@ window.addEventListener('load',()=>{
 async function runScheduledUpdateCheck(){
  const cap=window.Capacitor;const native=!!(cap&&typeof cap.isNativePlatform==='function'&&cap.isNativePlatform());
  const key=native?'farm_update_last_check':'farm_web_update_last_check';
- const last=Number(localStorage.getItem(key)||0);const interval=native?30*60*1000:5*60*1000;
+ const last=Number(localStorage.getItem(key)||0);const interval=native?10*60*1000:2*60*1000;
  if(Date.now()-last<interval)return;
  localStorage.setItem(key,String(Date.now()));
  if(native)await checkFarmAppUpdate({silent:true});else await checkFarmWebUpdate();
 }
 window.addEventListener('focus',runScheduledUpdateCheck);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')runScheduledUpdateCheck();});
-setInterval(runScheduledUpdateCheck,5*60*1000);
+setInterval(runScheduledUpdateCheck,2*60*1000);
+window.addEventListener('load',()=>setTimeout(()=>{try{localStorage.removeItem('farm_update_last_check');localStorage.removeItem('farm_web_update_last_check');}catch(e){}runScheduledUpdateCheck();},2500));
+window.addEventListener('online',()=>setTimeout(runScheduledUpdateCheck,1500));
 </script>
 <script>
 (function(){
@@ -2444,7 +2462,7 @@ setInterval(runScheduledUpdateCheck,5*60*1000);
  const state=()=>[active,activeFarmerCardId,activeProductCardId,activeOrderFarmerKey,activeProductGalleryId,window.farmGroup||null];
  const btn=document.createElement('button');btn.type='button';btn.textContent='→ رجوع';
  btn.style.cssText='position:fixed;bottom:16px;left:16px;z-index:9000;display:none;padding:10px 18px;border:0;border-radius:24px;background:#2f6b4a;color:#fff;font:inherit;box-shadow:0 3px 10px #0004';
- btn.onclick=()=>history.back();document.body.appendChild(btn);
+ btn.id='farmBackBtn';btn.onclick=()=>history.back();(document.querySelector('header')||document.body).appendChild(btn);
  function decorate(){
   document.querySelectorAll('[data-farmer-card],[data-product-card]').forEach(b=>{if(b.textContent.trim()==='▣')b.textContent='▣ فتح البطاقة';});
  }
@@ -2972,4 +2990,176 @@ tr.ctx-target,.wh-sec.ctx-target{outline:2px solid #2f7a4d;outline-offset:-2px;b
 })();
 </script>
 
+<script id="farm-reconcile-tool">
+/* فحص وإصلاح تناسق أسماء الفلاحين بين الطلبيات والتوزيعات وقائمة الفلاحين */
+async function reconcileFarmerNames(){
+ const masters=get('farmers');
+ if(!masters.length){alert('لا توجد قائمة فلاحين مسجلة لمطابقة الأسماء معها.');return;}
+ const byId=new Map(masters.map(f=>[String(f.id),f]));
+ const resolve=rec=>{if(rec.farmer_id&&byId.has(String(rec.farmer_id)))return byId.get(String(rec.farmer_id));const k=farmerKey(rec.farmer);return k?(masters.find(f=>farmerKey(f.name)===k)||null):null;};
+ const cols=['order_lines','distributions','orders'].filter(c=>{try{return canSee(c);}catch(e){return false;}});
+ const plan={},changes=[],unresolved=new Map();
+ for(const col of cols){
+  plan[col]=get(col).map(rec=>{
+   const m=resolve(rec);
+   if(!m){const n=String(rec.farmer||'').trim();if(n){const u=unresolved.get(n)||{name:n,count:0};u.count++;unresolved.set(n,u);}return rec;}
+   const nameChanged=String(rec.farmer||'')!==String(m.name||''),idChanged=col!=='orders'&&String(rec.farmer_id||'')!==String(m.id);
+   if(!nameChanged&&!idChanged)return rec;
+   changes.push({col,from:String(rec.farmer||''),to:m.name,order:rec.order_number||rec.number||''});
+   return {...rec,farmer:m.name,...(col!=='orders'?{farmer_id:m.id}:{})};
+  });
+ }
+ // اقتراحات: اسم ناقص (كلمتان فأكثر) يطابق فلاحاً واحداً فقط.
+ const suggestions=[];
+ for(const u of unresolved.values()){
+  const tokens=farmerLooseText(u.name).split(' ').filter(Boolean);if(tokens.length<2)continue;
+  const hits=masters.filter(f=>{const ft=farmerLooseText(f.name).split(' ').filter(Boolean);return tokens.every(t=>ft.includes(t));});
+  if(hits.length===1)suggestions.push({from:u.name,to:hits[0],count:u.count});
+ }
+ const stillUnresolved=[...unresolved.values()].filter(u=>!suggestions.some(s=>s.from===u.name));
+ const total=changes.length;
+ const sample=changes.slice(0,8).map(c=>`• ${c.from||'—'} ← ${c.to}`).join('\n');
+ if(!total&&!suggestions.length){
+  alert('✅ أسماء الفلاحين في الطلبيات والتوزيعات متطابقة مع قائمة الفلاحين.'+(stillUnresolved.length?'\n\nأسماء غير موجودة في قائمة الفلاحين:\n'+stillUnresolved.slice(0,15).map(u=>`• ${u.name} (${u.count})`).join('\n')+'\n\nأضف هذه الأسماء إلى قسم الفلاحين أو صحّحها يدوياً.':''));
+  return;
+ }
+ let msg='';
+ if(total)msg+=`سيتم توحيد اسم الفلاح ورقمه في ${total} سجل (طلبيات / توزيعات) ليطابق قائمة الفلاحين، مثل:\n${sample}\n\n`;
+ if(stillUnresolved.length)msg+='أسماء لا تطابق أي فلاح مسجل (لن تُعدَّل):\n'+stillUnresolved.slice(0,10).map(u=>`• ${u.name} (${u.count})`).join('\n')+'\n\n';
+ msg+='يُنصح بحفظ نسخة احتياطية قبل المتابعة. هل تريد التنفيذ؟';
+ let applySuggestions=false;
+ if(total){if(!confirm(msg))return;}
+ if(suggestions.length){
+  applySuggestions=confirm('أسماء ناقصة يمكن ربطها بفلاح واحد مطابق:\n'+suggestions.slice(0,10).map(s=>`• ${s.from} ← ${s.to.name} (${s.count} سجل)`).join('\n')+'\n\nهل تريد ربطها بهؤلاء الفلاحين؟');
+ }
+ if(applySuggestions){
+  for(const col of cols){
+   plan[col]=plan[col].map(rec=>{
+    const sg=suggestions.find(s=>s.from===String(rec.farmer||'').trim());
+    if(!sg)return rec;
+    changes.push({col,from:rec.farmer,to:sg.to.name,order:rec.order_number||rec.number||''});
+    return {...rec,farmer:sg.to.name,...(col!=='orders'?{farmer_id:sg.to.id}:{})};
+   });
+  }
+ }
+ if(!changes.length){alert('لم يتم تغيير أي سجل.');return;}
+ let failed=[];
+ for(const col of cols){
+  const before=get(col);
+  if(JSON.stringify(before)===JSON.stringify(plan[col]))continue;
+  const ok=await put(col,plan[col]);if(!ok)failed.push(col);
+ }
+ const numbers=new Set(changes.map(c=>String(c.order||'').trim()).filter(Boolean));
+ if(typeof refreshOrderStatus==='function')numbers.forEach(n=>{try{refreshOrderStatus(n);}catch(e){}});
+ alert(failed.length?`تم التوحيد محلياً، لكن تعذرت مزامنة: ${failed.join('، ')}. تحقق من الاتصال ثم أعد المحاولة.`:`✅ تم توحيد ${changes.length} سجل. أُعيد حساب المطلوب والموزع والمتبقي لكل فلاح.`);
+ try{render();}catch(e){}
+}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('#reconcileOrders');if(b){e.preventDefault();reconcileFarmerNames().catch(err=>{console.error(err);alert('تعذر الفحص: '+(err&&err.message||err));});}});
+</script>
+
+<script id="farm-health-tool">
+/* تقرير سلامة البيانات (قراءة فقط، لا يغيّر أي سجل) */
+function farmHealthReport(){
+ const out=[];const sec=(t,rows)=>{if(rows.length)out.push('■ '+t+' ('+rows.length+')\n'+rows.slice(0,15).map(x=>'  - '+x).join('\n')+(rows.length>15?'\n  ... و'+(rows.length-15)+' أخرى':''));};
+ try{sec('منتجات برصيد سالب',get('products').filter(p=>availableStock(p)<-1e-9).map(p=>`${p.name} (${p.unit||''}): ${availableStock(p)}`));}catch(e){}
+ try{const groups=new Map();get('order_lines').forEach(l=>{const o=String(l.order_number||'').trim();if(!o)return;const k=[o,farmerKey(l.farmer),productRecordKey(l),normalizedUnit(l)].join('|');const g=groups.get(k)||{l,req:0};g.req+=Number(l.quantity)||0;groups.set(k,g);});
+  const rows=[];groups.forEach(g=>{const d=distributedForOrder(g.l.order_number,g.l,'',g.l.farmer);if(d>g.req+1e-9)rows.push(`${g.l.farmer} / ${g.l.product} / طلبية ${g.l.order_number}: مطلوب ${g.req} وموزع ${d}`);});sec('توزيع يتجاوز الكمية المطلوبة',rows);}catch(e){}
+ try{const seen=new Map();get('farmers').forEach(f=>{const c=String(f.code||'').trim();if(!c)return;(seen.get(c)||seen.set(c,[]).get(c)).push(f.name);});sec('أكواد فلاحين مكررة',[...seen].filter(([,n])=>n.length>1).map(([c,n])=>c+': '+n.join('، ')));}catch(e){}
+ try{const names=new Map();get('farmers').forEach(f=>{const k=farmerKey(f.name);if(!k)return;(names.get(k)||names.set(k,[]).get(k)).push(f.name);});sec('فلاحون مكررون بنفس الاسم',[...names.values()].filter(n=>n.length>1).map(n=>n.join(' = ')));}catch(e){}
+ try{const masters=new Set(get('farmers').map(f=>farmerKey(f.name)));const miss=new Set();['order_lines','distributions'].forEach(c=>get(c).forEach(r=>{const k=farmerKey(r.farmer);if(k&&!masters.has(k))miss.add(String(r.farmer).trim());}));sec('أسماء في الطلبيات/التوزيعات غير موجودة في قائمة الفلاحين',[...miss]);}catch(e){}
+ try{sec('حركات بكمية صفر أو سالبة',['entries','exits','distributions'].flatMap(c=>get(c).filter(x=>!(Number(x.quantity)>0)).map(x=>`${c}: ${x.product||''} ${x.farmer||''} (${x.quantity})`)));}catch(e){}
+ return out.length?out.join('\n\n'):'✅ لم يُعثر على أي مشكلة في المخزون أو الطلبيات أو التوزيعات.';
+}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('#dataHealth');if(b){e.preventDefault();alert(farmHealthReport());}});
+</script>
+<style id="fmUiFix">
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:8500}
+#farmBackBtn{position:static!important;margin:0 6px!important;padding:6px 14px!important;border:1px solid #9fc8aa!important;border-radius:8px!important;background:#fff!important;color:#075b38!important;font:inherit;font-size:13px!important;box-shadow:none!important;flex:none}
+#fmMore{display:none}
+#view .tablewrap{overflow-x:auto}
+#view table{table-layout:auto!important}
+#view th{white-space:nowrap!important;word-break:normal!important;overflow-wrap:normal!important}
+#view td{word-break:normal!important;overflow-wrap:break-word}
+#view td button{white-space:nowrap;margin:2px;min-height:32px}
+#view .card{border:1px solid #9dbdaa;color:#10291c;font-weight:600}
+#view .card span,#view .hint{color:#33493c}
+@media(min-width:900px){#view .cards{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))!important}}
+.fm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:11px}
+.fm-stats div{background:#fff;border:1px solid #9dbdaa;border-radius:10px;padding:10px;color:#33493c}
+.fm-stats b{display:block;font-size:24px;color:#075b38}
+.fm-low{color:#a9312a;font-weight:700}
+@media screen and (max-width:600px){
+ header{padding-top:6px!important;padding-bottom:6px!important;display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+ header>div:first-child{flex:1}header h1{font-size:16px!important;margin:0}header small{display:none}
+ #fmMore{display:block;background:#fff;color:#075b38;border:1px solid #9fc8aa;border-radius:8px;padding:6px 12px;font-size:16px}
+ header .syncbar{display:none!important}
+ header.fm-open .syncbar{display:flex!important;flex-direction:column;align-items:stretch;width:100%}
+ #nav{display:flex!important;flex-wrap:wrap!important;gap:4px!important;padding:6px!important}
+ #nav>.nav,#nav>.nav-group{flex:0 0 auto!important;width:auto!important;min-height:34px!important;padding:4px 9px!important;font-size:12px!important}
+ #nav>.nav-title{display:none}
+ #view table.fm-cards,#view table.fm-cards tbody,#view table.fm-cards tr,#view table.fm-cards td{display:block!important;width:100%!important;min-width:0!important;box-sizing:border-box}
+ #view table.fm-cards thead,#view table.fm-cards tr.fm-head{display:none!important}
+ #view table.fm-cards tr{background:#fff;border:1px solid #9dbdaa;border-radius:10px;margin-bottom:8px;padding:4px 8px}
+ #view table.fm-cards td{display:flex!important;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;border:0!important;border-bottom:1px solid #e3ede6!important;text-align:start;font-size:13px!important;padding:6px 2px!important}
+ #view table.fm-cards td::before{content:attr(data-label);color:#53675b;font-weight:700}
+}
+</style>
+<script id="fmUiFixJs">
+(function(){
+ const header=document.querySelector('header'),view=document.getElementById('view');
+ if(header){const m=document.createElement('button');m.type='button';m.id='fmMore';m.textContent='⋮';m.setAttribute('aria-label','المزيد');m.onclick=()=>header.classList.toggle('fm-open');header.insertBefore(m,header.querySelector('.syncbar'));}
+ function cards(){view.querySelectorAll('table').forEach(t=>{
+  const head=t.querySelector('tr');if(!head)return;
+  const ths=[...head.children];
+  if(!ths.length||ths.some(c=>c.tagName!=='TH'||c.colSpan>1||c.rowSpan>1)||(t.tHead&&t.tHead.rows.length>1))return;
+  t.classList.add('fm-cards');head.classList.add('fm-head');
+  [...t.rows].forEach(r=>{if(r===head)return;[...r.cells].forEach((c,i)=>{const l=c.colSpan>1?'':(ths[i]?.textContent.trim()||'');if(c.getAttribute('data-label')!==l)c.setAttribute('data-label',l);});});
+ });}
+ if(view){new MutationObserver(cards).observe(view,{childList:true,subtree:true});cards();}
+ const base=dashboard;
+ dashboard=function(){
+  base.apply(this,arguments);
+  try{
+   const box=[];const stat=(n,l)=>box.push(`<div><b>${n}</b>${l}</div>`);
+   if(canSee('farmers'))stat(get('farmers').length,'عدد الفلاحين');
+   let table='';
+   if(canSee('products')){
+    const def=reportDefinitions().find(d=>d.key==='products'),rows=def?def.rows():[];
+    const low=p=>p[13]!==''&&p[13]!=null&&Number(p[12])<=Number(p[13]);
+    stat(rows.length,'عدد المنتجات');
+    stat(rows.filter(low).length,'منتجات عند حد التنبيه أو تحته');
+    if(canSee('order_lines')&&canSee('distributions'))stat(rows.filter(r=>Number(r[11])>0).length,'منتجات لها طلبيات متبقية');
+    if(rows.length)table=`<div class="panel"><h3>الكميات المتوفرة</h3><div class="tablewrap"><table><thead><tr><th>المنتج</th><th>الوحدة</th><th>المتوفر</th><th>متبقي الطلبيات</th></tr></thead><tbody>${[...rows].sort((a,b)=>low(b)-low(a)).map(r=>`<tr><td>${esc(r[1])}</td><td>${esc(r[4]||'—')}</td><td class="${low(r)||Number(r[12])<0?'fm-low':''}">${esc(r[12])}</td><td>${esc(r[11])}</td></tr>`).join('')}</tbody></table></div></div>`;
+   }
+   view.insertAdjacentHTML('afterbegin',(box.length?`<div class="fm-stats">${box.join('')}</div>`:'')+table);
+  }catch(e){console.warn('dashboard stats',e);}
+ };
+ if(typeof active!=='undefined'&&active==='dashboard'&&typeof activeUser!=='undefined'&&activeUser)render();
+})();
+</script>
+<style id="fmUiFix2">
+@media screen and (max-width:600px){
+ #view table.fm-cards tr{display:grid!important;grid-template-columns:1fr 1fr;column-gap:10px}
+ #view table.fm-cards td{flex-direction:column;align-items:flex-start!important;justify-content:flex-start!important;gap:0!important;padding:3px 2px!important}
+ #view table.fm-cards td::before{font-size:11px;font-weight:500}
+ #view table.fm-cards td[data-label=""]{grid-column:1/-1}
+}
+#view button.btn.red[class*="remove"],#view .order-line-product-row button.btn.red,#view [data-remove-line],#view [data-remove-row]{width:auto!important;justify-self:start;min-width:36px}
+html,body{overflow-x:clip!important;overflow-y:visible!important}
+@media screen and (min-width:601px){header{padding:6px 4%!important;align-items:center!important}header h1{font-size:18px!important;margin:0}header small{display:none}}
+@media screen and (min-width:601px){
+ #view .tablewrap table{width:100%!important;min-width:0!important}
+ #view .tablewrap th,#view .tablewrap td{white-space:nowrap!important;width:auto;padding:3px 6px!important;font-size:12px!important;line-height:1.3!important;vertical-align:middle}
+ #view .tablewrap td.fm-long{white-space:normal!important;min-width:130px;max-width:260px}
+}
+#view .record-actions{display:inline-flex!important;flex-wrap:nowrap!important;gap:4px;align-items:center}
+#view .record-actions button{width:auto!important;min-width:28px!important;min-height:28px!important;height:28px!important;padding:0 8px!important;margin:0!important;white-space:nowrap;font-size:12px!important}
+#view .product-image-action{min-height:28px!important;height:28px!important;width:auto!important;min-width:28px!important;padding:0 4px!important;white-space:nowrap}
+#view .product-image-action img{height:26px!important;width:26px!important;object-fit:cover}
+</style>
+<script id="fmUiFix2Js">
+(function(){const v=document.getElementById('view');if(!v)return;
+ const mark=()=>v.querySelectorAll('.tablewrap td').forEach(c=>{if(!c.querySelector('button')&&c.textContent.trim().length>24)c.classList.add('fm-long');});
+ new MutationObserver(mark).observe(v,{childList:true,subtree:true});mark();})();
+</script>
 </body></html>

@@ -6,7 +6,7 @@
   "scripts": {
     "android": "cap sync android && cap open android",
     "build-android": "cap sync android",
-    "test": "node tests/architecture-baseline.test.mjs && node tests/worker-smoke.test.mjs && node tests/distribution-flow.test.mjs && node tests/worker-navigation.test.mjs && node tests/branch-entry.test.mjs && node tests/fertilizer-plan.test.mjs && node tests/export-tools.test.mjs && node tests/sowing-diagnosis.test.mjs && node tests/feature-updates.test.mjs"
+    "test": "node tests/architecture-baseline.test.mjs && node tests/worker-smoke.test.mjs && node tests/distribution-flow.test.mjs && node tests/worker-navigation.test.mjs && node tests/branch-entry.test.mjs && node tests/fertilizer-plan.test.mjs && node tests/export-tools.test.mjs && node tests/sowing-diagnosis.test.mjs && node tests/feature-updates.test.mjs && node tests/farmer-name-consistency.test.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^7.0.0"
