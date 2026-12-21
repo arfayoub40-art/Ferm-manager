@@ -104,6 +104,16 @@ async function verifyCompanyDiagnosisAccess(request, env, identity) {
     const canDiagnose = isAdmin || permissionNames.some(x => ['all','field_visits','engineer_space'].includes(x));
     return { allowed: canDiagnose, ownerUid, role };
   }
+  // Legacy company owner: the app accepts an owner whose own users/{uid} profile has an admin role
+  // when no team_directory document exists. Mirror that rule here so the owner is not rejected.
+  try {
+    const own = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/users/${encodeURIComponent(identity.uid)}`, { headers: { Authorization: `Bearer ${token}` } });
+    if (own.ok) {
+      const f = (await own.json()).fields || {};
+      const role = String(f.role?.stringValue || '').trim();
+      if (['admin','مسؤول','مدير','مدير الشركة'].includes(role) && f.active?.booleanValue !== false) return { allowed: true, ownerUid: identity.uid, role };
+    }
+  } catch { /* fall through */ }
   return { allowed: false };
 }
 function cleanText(value, max = 500) {
@@ -189,15 +199,21 @@ export default {
       };
       const prompt = `أنت مساعد تشخيص زراعي متخصص في المحاصيل الحقلية والخضر والأشجار المثمرة في الظروف المتوسطية وشبه الجافة وشمال أفريقيا. حلّل الصور المرفقة مع بيانات الزيارة التالية، واكتب تقريراً عملياً باللغة العربية الواضحة المناسبة لمهندس فلاحي في الجزائر.\n\nبيانات الزيارة (قد تكون بعض الخانات فارغة):\n${JSON.stringify(context, null, 2)}\n\nالمطلوب: 1) وصف العلامات المرئية فقط. 2) اذكر التشخيصات المحتملة مرتبة مع مستوى ثقة وصفي (مرتفع/متوسط/ضعيف) وسبب الترجيح، ولا تخترع نسبة مئوية. 3) فرّق بين المرض الفطري/البكتيري/الفيروسي والآفة الحشرية ونقص العناصر والإجهاد المائي أو الملوحة أو الحرارة عندما تسمح الصورة. 4) اذكر ما لا يمكن الجزم به من الصورة وما يلزم فحصه ميدانياً أو مخبرياً للتأكيد. 5) قدم إجراءات فورية آمنة ومتكاملة، ثم خيارات المكافحة المناسبة؛ لا تذكر جرعة مبيد أو خلطات كيميائية محددة ما لم تتوفر هوية المنتج والمادة الفعالة والملصق المحلي، ونبّه إلى الالتزام بملصق المبيد وفترة الأمان ومعدات الوقاية. 6) اقترح ما ينبغي تصويره أو قياسه في الزيارة القادمة. إذا كانت الصور لا تُظهر نباتاً أو أعراضاً واضحة، صرّح بذلك ولا تتكهن. لا تعتبر هذا التشخيص قراراً نهائياً ولا تصف علاجاً مؤكداً.`;
       const model = cleanText(env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 80);
-      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      const callModel = name => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }, ...validImages] }],
           // Gemini 3.5 Flash-Lite ignores custom temperature values; use the model default.
-          generationConfig: { maxOutputTokens: 3000 }
+          generationConfig: { maxOutputTokens: 4096 }
         })
       });
+      // If the configured model name is not found, retry with stable image-capable fallbacks.
+      let response = await callModel(model);
+      for (const fallback of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
+        if (response.status !== 404 || fallback === model) continue;
+        response = await callModel(fallback);
+      }
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
         const status = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
