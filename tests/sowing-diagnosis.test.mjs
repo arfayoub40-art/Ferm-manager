@@ -16,3 +16,6 @@ const worker = fs.readFileSync(new URL('diagnosis-worker/worker.js', root), 'utf
 assert.ok(worker.includes("env.GEMINI_MODEL || 'gemini-3.5-flash-lite'") && worker.includes(':generateContent'), 'diagnosis worker must use the configurable Gemini image-capable model');
 assert.ok(worker.includes('verifyFirebaseToken') && worker.includes('verifyCompanyDiagnosisAccess'), 'diagnosis worker must authenticate and authorize before analysis');
 console.log('Sowing and diagnosis integration tests passed: dynamic seed catalogs, per-season archival, sowing direction, plot linkage, and protected Gemini image analysis.');
+assert.ok(html.includes("sowing=stage==='الزرع'"), 'sowing must be recognized for field visibility');
+assert.ok(html.includes('show||sowing||!stage'), 'treatment fields must be hidden and disabled at sowing');
+assert.ok(html.includes('data-visit-later'), 'later-stage tools must be hidden at sowing');
