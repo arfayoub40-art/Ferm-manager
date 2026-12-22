@@ -7,7 +7,7 @@ assert.ok(html.includes("collectSowingValues('seed_generation')"), 'seed generat
 assert.ok(html.includes('id="visitSeedQuality"') && html.includes('id="visitSeedGeneration"'), 'the sowing form must expose dynamic seed quality and generation selectors');
 assert.ok(html.includes('visitSeedQualityNew') && html.includes('visitSeedGenerationNew'), 'the user must be able to add a new seed type and generation');
 assert.ok(html.includes('شمال/جنوب') && html.includes('شرق/غرب') && html.includes('دائري'), 'all requested sowing directions must be available');
-assert.ok(html.includes("const showSowing=stage==='الزرع'&&!!plot&&!seasonSowing"), 'sowing fields must only appear at the first sowing visit for the selected plot and season');
+assert.ok(html.includes("const showSowing=stage==='الزرع'"), 'sowing fields must appear whenever the sowing stage is selected, including later edits');
 assert.ok(html.includes('sowing_method:obj.sowing_method||null'), 'the sowing method must be stored in the season archive');
 assert.ok(html.includes('sowing_by_season:{...(linkedPlot.sowing_by_season||{}),[activeSeasonId]:sowingRecord}'), 'previous seasons must be preserved when adding a sowing record');
 assert.ok(html.includes('أرشيف الزرع حسب الموسم'), 'the plot technical card must show the season-by-season sowing archive');

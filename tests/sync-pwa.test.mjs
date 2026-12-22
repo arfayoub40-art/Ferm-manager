@@ -12,8 +12,12 @@ assert.ok(html.includes('window.firebaseDb.enablePersistence({synchronizeTabs:tr
 assert.ok(html.includes('if(window.farmPersistenceReady)await window.farmPersistenceReady'), 'cloud listeners must wait for persistence initialization');
 assert.ok(html.includes("onSnapshot({includeMetadataChanges:true},async snapshot=>"), 'snapshot metadata must track server acknowledgement');
 assert.ok(html.includes('function buildConflictSafePatch('), 'field-level concurrent edit detection must be available');
+assert.ok(html.includes('window.farmServerCollectionsReady') && html.includes('لا تُحسب أسماء الفلاحين المفقودة من الذاكرة المؤقتة'), 'health checks must wait for server-confirmed collections to avoid false missing-farmer reports');
+assert.ok(html.includes("name==='farmers'&&snapshot.metadata?.fromCache"), 'cached farmer records must be retained until a server-confirmed snapshot arrives');
+assert.ok(html.includes("window.addEventListener('offline'"), 'offline mode must be clearly reported');
 assert.ok(html.includes("e.code='farm/sync-conflict'"), 'conflicting writes must not silently overwrite another device');
-assert.ok(html.includes('an offline device cannot know whether central admin suspended the branch'), 'branch edits must remain blocked until live branch status is verified');
+assert.ok(html.includes('التعديلات محلية فقط ولن تُرسل حتى إعادة التحقق عند عودة الإنترنت'), 'branch offline edits must remain local-only until a live status check');
+assert.ok(html.includes('farm_branch_last_verified_'), 'a previously verified active branch can reopen offline without allowing cloud sync');
 assert.ok(html.includes("window.addEventListener('beforeinstallprompt'"), 'desktop PWA installation must be offered');
 assert.equal(manifest.display, 'standalone', 'desktop app must launch in a standalone window');
 assert.ok(manifest.icons.some(x => x.sizes === '192x192'), 'PWA must provide a 192px icon');
@@ -23,6 +27,6 @@ for (const path of ['icon-192.png','icon-512.png']) {
   assert.ok(fs.existsSync(new URL(`www/${path}`, root)), `${path} must exist in Hosting payload`);
   assert.ok(fs.existsSync(new URL(`android/app/src/main/assets/public/${path}`, root)), `${path} must exist in Android payload`);
 }
-assert.match(sw, /farm-manager-v41/, 'new service worker cache must invalidate the old app shell');
+assert.match(sw, /farm-manager-v42/, 'new service worker cache must invalidate the old app shell');
 assert.ok(sw.includes("'./icon-192.png'") && sw.includes("'./icon-512.png'"), 'desktop app icons must be precached');
 console.log('Sync/PWA regression tests passed: durable cache, real-time metadata, conflict-safe writes, branch suspension safety and desktop installation.');
