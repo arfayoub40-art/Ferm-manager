@@ -1,0 +1,37 @@
+تقرير إعداد نظام التحديث والنشر - FARM MANAGER DZ
+التاريخ: 2026-12-19
+
+النطاق المنفذ محلياً:
+- اعتماد www كمصدر Firebase Hosting وCapacitor webDir وفق firebase.json وcapacitor.config.json.
+- إضافة scripts/set-build-version.mjs لتوليد رقم إصدار موحد لملفات الويب وAndroid وapp-version.json.
+- إضافة app-version.json مع Cache-Control no-cache/no-store في Firebase Hosting.
+- تحديث Service Worker إلى farm-manager-v30 واعتماد network-first لملفات نفس النطاق مع fallback من Cache عند انقطاع الإنترنت.
+- إضافة فحص إصدار الواجهة للويب من https://ferm-manager-dz.web.app/app-version.json.
+- إضافة فحص APK على Android كل 30 دقيقة وعند العودة للتطبيق، مع نافذة تحتوي «تحديث الآن» و«لاحقاً».
+- ترتيب GitHub Actions إلى فحص واختبارات، ثم رفع Web Artifact، وبناء Android Artifact.
+- نقل Workflow إلى .github/workflows/build.yml.
+- فصل النشر الفعلي إلى Firebase Hosting في job مستقل يتطلب workflow_dispatch مع deploy_firebase=true.
+- اعتماد Google Workload Identity Federation للنشر دون JSON Service Account key.
+- عدم نشر Firestore rules أو Cloudflare Workers؛ أمر النشر يحدد --only hosting.
+- إضافة scripts/sign-android-apk.ps1 لتوقيع APK محلياً باستخدام المفتاح الأصلي دون رفع المفتاح أو كلمات المرور إلى GitHub.
+
+نتائج الاختبارات:
+- npm test: جميع مجموعات الاختبار السبع ناجحة بعد تحديث اختبارات البنية لتطابق نظام التحديث الجديد.
+- لم يكتمل بناء Android محلياً؛ انتهت مهلة تنفيذ gradle قبل ظهور نتيجة نهائية. يجب تأكيد بناء Android من GitHub Actions أو في بيئة Android SDK مستقرة.
+
+قيود مقصودة لحماية الأسرار:
+- لا تحفظ مفاتيح Service Account في GitHub أو المشروع.
+- يتطلب نشر Firebase إعداد Workload Identity Federation خارج المستودع، ثم وضع قيمتين غير سريتين في GitHub Repository Variables:
+  GCP_WORKLOAD_IDENTITY_PROVIDER
+  FIREBASE_HOSTING_SERVICE_ACCOUNT
+- لا يحفظ مفتاح Android keystore أو كلمات مروره في GitHub. لذلك يرفع Actions APK غير موقع كـ Artifact فقط. يجب توقيعه محلياً بالمفتاح الأصلي قبل وضعه في GitHub Release.
+- لا يوجد نشر تلقائي لـ GitHub Release في هذه المرحلة لأن APK غير الموقع لا يصلح كتحديث فوق النسخة المثبتة.
+
+ملاحظة مهمة حول تحديث Android:
+- تحديث Firebase Hosting يحدّث تطبيق الويب/PWA عبر Service Worker.
+- تطبيق Capacitor Android الحالي يضم ملفات الواجهة محلياً. لا يستطيع Firebase Hosting وحده استبدال هذه الملفات داخل APK المثبت؛ لذلك يحتاج تغيير واجهة Android إلى APK جديد موقع بنفس المفتاح الأصلي، أو اعتماد تقنية Live Update مستقلة بعد دراسة مخاطرها.
+
+الحماية:
+- لم يتم نشر أي شيء إلى Firebase أو GitHub أو Cloudflare.
+- لم يتم تعديل بيانات Firestore أو قواعدها أو الأدوار والصلاحيات.
+- لم يتم تفعيل Blaze أو تغيير موارد Firebase.

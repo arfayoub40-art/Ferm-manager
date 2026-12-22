@@ -1,0 +1,9 @@
+ملاحظات نشر مرحلة Spark + Cloudflare Worker
+===========================================
+- Firebase Hosting ينشر www فقط وفق firebase.json.
+- Firebase Rules موجودة في firestore.rules لكنها لم تنشر ضمن هذه المرحلة.
+- لا توجد Cloud Functions في إعداد firebase.json أو هذه النسخة. لا تستخدم firebase deploy --only functions.
+- الإدارة المركزية تتطلب نشر central-admin-worker بعد إعداد الأسرار وصلاحيات IAM والاختبار.
+- بعد نشر Worker، ضع عنوانه في CENTRAL_ADMIN_API_URL داخل index.html ثم انسخ index.html إلى www/index.html قبل Hosting deploy.
+- لا تنشر قواعد Firestore ولا Hosting قبل أخذ نسخة احتياطية وموافقة صاحب المشروع.
+- لا تربط Billing ولا تفعّل Blaze.

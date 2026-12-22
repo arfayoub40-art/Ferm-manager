@@ -1,0 +1,10 @@
+طريقة بناء APK عبر GitHub Actions
+
+1) ارفع محتويات هذا المشروع إلى مستودع GitHub جديد أو المستودع الحالي.
+2) افتح تبويب Actions في GitHub.
+3) اختر Build Farm Manager APK ثم Run workflow.
+4) انتظر حتى تنتهي المهمة بعلامة خضراء.
+5) افتح نتيجة التشغيل (Run) ثم Artifacts وحمّل farm-manager-debug-apk.
+6) فك ضغط الملف وستجد app-debug.apk.
+
+ملاحظة: هذه نسخة Debug للاختبار والتثبيت. لا تنشرها كتطبيق إنتاجي قبل إعداد توقيع Release ومراجعة قواعد Firebase.
