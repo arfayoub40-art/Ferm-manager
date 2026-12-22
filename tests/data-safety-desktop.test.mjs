@@ -8,7 +8,7 @@ const wf = read('.github/workflows/build.yml');
 assert.ok(html.includes('const mark=options.skipQueue?0:savePendingSync(k,next,previous)'), 'online writes must be journaled before sending');
 assert.ok(html.includes('ackPending(k,mark)'), 'journal entries must be cleared only after confirmation');
 assert.ok(html.includes('function sameRecord('), 'flush must treat an already-applied write as done');
-assert.ok(html.includes('window.__farmRetry=setInterval(retry,15000)'), 'pending writes must be retried automatically');
+assert.ok(html.includes('window.__farmRetry=setInterval(retry,5000)'), 'pending writes must be retried automatically');
 
 // Farmer codes: oldest registration = 1, next code = max + 1, newest shown first, linkage audited.
 assert.ok(html.includes("obj.code=farmerCodeNext();if(!obj.createdAt)obj.createdAt=new Date().toISOString()"), 'new farmers get a code and a registration time');
