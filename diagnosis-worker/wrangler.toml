@@ -1,0 +1,8 @@
+name = "farm-manager-dz-diagnosis"
+main = "worker.js"
+compatibility_date = "2026-12-10"
+
+[vars]
+FIREBASE_PROJECT_ID = "ferm-manager-dz"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+ALLOWED_ORIGINS = "https://ferm-manager-dz.web.app,https://ferm-manager-dz.firebaseapp.com,https://localhost,http://localhost,capacitor://localhost"

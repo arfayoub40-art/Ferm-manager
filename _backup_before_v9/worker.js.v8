@@ -1,0 +1,212 @@
+/* Farm Manager DZ — Spark-compatible central administration gateway.
+ * All privileged Firestore access is server-side. Never expose the service-account key.
+ */
+const FIREBASE_CERTS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+let firebaseKeysCache = null, firebaseKeysExpiry = 0;
+let googleAccessToken = null, googleAccessExpiry = 0;
+const encoder = new TextEncoder();
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });
+}
+function origins(env) { return String(env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean); }
+// أصول التطوير المحلية: localhost / 127.0.0.1 على أي منفذ (http أو https). لا يُسمح بالأصل "null" إطلاقاً.
+const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
+function isAllowedOrigin(origin, env) {
+  if (!origin || origin === 'null') return false;
+  if (origins(env).includes(origin)) return true;
+  return String(env.ALLOW_LOCALHOST_DEV || 'true').toLowerCase() !== 'false' && LOCAL_DEV_ORIGIN.test(origin);
+}
+// ترويسات CORS تُضاف إلى كل استجابة (نجاح، خطأ، preflight). Allow-Origin لا يُضاف إلا لأصل موثوق، ولا يُستعمل "*" أبداً.
+function cors(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  const headers = {
+    'Vary': 'Origin',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400'
+  };
+  if (isAllowedOrigin(origin, env)) headers['Access-Control-Allow-Origin'] = origin;
+  return headers;
+}
+function b64urlBytes(value) {
+  const raw = atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '='));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function b64url(value) {
+  const bytes = typeof value === 'string' ? encoder.encode(value) : new Uint8Array(value);
+  let raw = ''; for (const b of bytes) raw += String.fromCharCode(b);
+  return btoa(raw).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+function decodePart(value) { return JSON.parse(new TextDecoder().decode(b64urlBytes(value))); }
+async function firebaseKeys() {
+  if (firebaseKeysCache && Date.now() < firebaseKeysExpiry) return firebaseKeysCache;
+  const r = await fetch(FIREBASE_CERTS_URL);
+  if (!r.ok) throw new Error('تعذر تحميل مفاتيح التحقق من Firebase.');
+  const body = await r.json();
+  firebaseKeysCache = body.keys || [];
+  const maxAge = Number((r.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] || 300);
+  firebaseKeysExpiry = Date.now() + Math.max(60, maxAge) * 1000;
+  return firebaseKeysCache;
+}
+async function verifyFirebaseToken(request, env) {
+  const match = (request.headers.get('Authorization') || '').match(/^Bearer\s+(.+)$/i);
+  if (!match) throw new Error('انتهت جلسة الدخول. سجّل الدخول مجدداً.');
+  const token = match[1].trim(), parts = token.split('.');
+  if (parts.length !== 3) throw new Error('رمز Firebase غير صالح.');
+  const header = decodePart(parts[0]), claims = decodePart(parts[1]);
+  const now = Math.floor(Date.now() / 1000), project = env.FIREBASE_PROJECT_ID;
+  if (header.alg !== 'RS256' || !header.kid || claims.aud !== project || claims.iss !== `https://securetoken.google.com/${project}` || !claims.sub || claims.sub.length > 128 || !claims.exp || claims.exp <= now || !claims.iat || claims.iat > now + 60 || !claims.auth_time || claims.auth_time > now + 60) throw new Error('جلسة Firebase غير صالحة أو منتهية.');
+  const jwk = (await firebaseKeys()).find(k => k.kid === header.kid);
+  if (!jwk) throw new Error('تعذر التحقق من هوية الحساب.');
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(parts[2]), encoder.encode(`${parts[0]}.${parts[1]}`));
+  if (!valid) throw new Error('توقيع جلسة Firebase غير صحيح.');
+  return { uid: claims.sub, email: claims.email || '' };
+}
+function pemBytes(pem) {
+  const body = String(pem || '').replace(/\\n/g, '\n').replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g, '');
+  return b64urlBytes(body.replace(/\+/g, '-').replace(/\//g, '_'));
+}
+async function googleToken(env) {
+  if (googleAccessToken && Date.now() < googleAccessExpiry - 60000) return googleAccessToken;
+  if (!env.GCP_SERVICE_ACCOUNT_EMAIL || !env.GCP_SERVICE_ACCOUNT_PRIVATE_KEY) throw new Error('لم يتم إعداد أسرار حساب الخدمة في Cloudflare.');
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({ iss: env.GCP_SERVICE_ACCOUNT_EMAIL, scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/monitoring.read', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
+  const unsigned = `${head}.${claim}`;
+  const key = await crypto.subtle.importKey('pkcs8', pemBytes(env.GCP_SERVICE_ACCOUNT_PRIVATE_KEY), { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, encoder.encode(unsigned));
+  const assertion = `${unsigned}.${b64url(signature)}`;
+  const response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) throw new Error('تعذر الحصول على صلاحية Google API. راجع صلاحيات حساب الخدمة.');
+  googleAccessToken = data.access_token; googleAccessExpiry = Date.now() + Number(data.expires_in || 3600) * 1000;
+  return googleAccessToken;
+}
+function fsBase(env) { return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents`; }
+async function fsRequest(env, path, options = {}) {
+  const token = await googleToken(env);
+  const r = await fetch(`${fsBase(env)}${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(data.error?.message || `Firestore request failed (${r.status})`); e.status = r.status; throw e; }
+  return data;
+}
+function fsString(value) { return { stringValue: String(value) }; }
+function fsTimestamp(date = new Date()) { return { timestampValue: date.toISOString() }; }
+function fieldString(fields, name) { return fields?.[name]?.stringValue || ''; }
+async function requireCentral(identity, env) {
+  const doc = await fsRequest(env, `/central_admins/${encodeURIComponent(identity.uid)}`);
+  if (doc.fields?.active?.booleanValue !== true) { const e = new Error('هذا الحساب غير مخوّل للإدارة المركزية.'); e.status = 403; throw e; }
+}
+function clean(value, label, max = 120) {
+  if (typeof value !== 'string') { const e = new Error(`قيمة ${label} غير صالحة.`); e.status = 400; throw e; }
+  const s = value.trim(); if (!s || s.length > max) { const e = new Error(`تحقق من ${label}.`); e.status = 400; throw e; } return s;
+}
+async function createAuthUser(env, { email, password, displayName }) {
+  if (!env.FIREBASE_WEB_API_KEY) throw new Error('مفتاح Firebase Web API غير مضبوط في Worker.');
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, displayName, returnSecureToken: true }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.localId || !d.idToken) {
+    const code = d.error?.message || '';
+    const e = new Error(code.includes('EMAIL_EXISTS') ? 'هذا البريد مرتبط بحساب Firebase موجود.' : code.includes('WEAK_PASSWORD') ? 'كلمة المرور ضعيفة؛ استخدم 10 أحرف على الأقل.' : 'تعذر إنشاء حساب المدير في Firebase Authentication.');
+    e.status = code.includes('EMAIL_EXISTS') ? 409 : 400; throw e;
+  }
+  return { uid: d.localId, idToken: d.idToken };
+}
+async function deleteAuthUser(idToken, env) {
+  try { await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) }); } catch (_) {}
+}
+async function createBranch(body, identity, env) {
+  const branchId = clean(body.branchId, 'معرّف الفرع', 48).toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(branchId)) throw new Error('معرّف الفرع يجب أن يحتوي أحرفاً إنجليزية وأرقاماً وشرطة فقط.');
+  const branchName = clean(body.branchName, 'اسم الفرع', 100);
+  const managerName = clean(body.managerName, 'اسم المدير', 100);
+  const email = clean(body.email, 'البريد الإلكتروني', 254).toLowerCase();
+  const password = clean(body.temporaryPassword, 'كلمة المرور', 128);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) throw new Error('أدخل بريداً صحيحاً وكلمة مرور لا تقل عن 10 أحرف.');
+  try { await fsRequest(env, `/branches/${encodeURIComponent(branchId)}`); const e = new Error('معرّف الفرع مستخدم مسبقاً.'); e.status = 409; throw e; }
+  catch (e) { if (e.status !== 404) throw e; }
+  const auth = await createAuthUser(env, { email, password, displayName: managerName });
+  const now = fsTimestamp();
+  const writes = [
+    { update: { name: `${fsBase(env)}/branches/${branchId}`, fields: { branchId: fsString(branchId), name: fsString(branchName), managerUid: fsString(auth.uid), status: fsString('active'), createdBy: fsString(identity.uid), createdAt: now } }, currentDocument: { exists: false } },
+    { update: { name: `${fsBase(env)}/users/${auth.uid}`, fields: { role: fsString('admin'), name: fsString(managerName), email: fsString(email), branchId: fsString(branchId), branchName: fsString(branchName), createdAt: now } }, currentDocument: { exists: false } },
+    { update: { name: `${fsBase(env)}/team_directory/${auth.uid}`, fields: { uid: fsString(auth.uid), ownerUid: fsString(auth.uid), role: fsString('admin'), permissions: { arrayValue: { values: [fsString('all')] } }, email: fsString(email), name: fsString(managerName), branchId: fsString(branchId) } }, currentDocument: { exists: false } }
+  ];
+  try {
+    const token = await googleToken(env);
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents:commit`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ writes }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(d.error?.message || 'تعذر إنشاء سجلات الفرع في Firestore.'); e.status = r.status === 409 ? 409 : 500; throw e; }
+  } catch (e) { await deleteAuthUser(auth.idToken, env); throw e; }
+  return { success: true, branchId, managerUid: auth.uid, email };
+}
+async function listBranches(env) {
+  const d = await fsRequest(env, '/branches?pageSize=500');
+  return (d.documents || []).map(doc => ({ id: doc.name.split('/').pop(), name: fieldString(doc.fields, 'name'), managerUid: fieldString(doc.fields, 'managerUid'), status: fieldString(doc.fields, 'status'), createdAt: doc.fields?.createdAt?.timestampValue || null })).sort((a,b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+async function setBranchStatus(body, identity, env) {
+  const id = clean(body.branchId, 'معرّف الفرع', 48).toLowerCase(), status = body.status;
+  if (!['active', 'suspended'].includes(status)) throw new Error('حالة الفرع غير صالحة.');
+  return fsRequest(env, `/branches/${encodeURIComponent(id)}?updateMask.fieldPaths=status&updateMask.fieldPaths=updatedAt&updateMask.fieldPaths=updatedBy`, { method: 'PATCH', body: JSON.stringify({ fields: { status: fsString(status), updatedAt: fsTimestamp(), updatedBy: fsString(identity.uid) } }) });
+}
+function pacificMidnightUtc(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+  const get = k => parts.find(p => p.type === k)?.value;
+  const y = Number(get('year')), m = Number(get('month')), d = Number(get('day'));
+  const approx = new Date(Date.UTC(y, m - 1, d, 12));
+  const local = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', timeZoneName: 'shortOffset', hour: '2-digit' }).formatToParts(approx).find(p => p.type === 'timeZoneName')?.value || 'GMT-8';
+  const offset = Number((local.match(/GMT([+-])(\d+)/) || [,'-', '8'])[2]) * ((local.match(/GMT([+-])(\d+)/) || [,'-', '8'])[1] === '+' ? 1 : -1);
+  return new Date(Date.UTC(y, m - 1, d) - offset * 3600000);
+}
+async function metricCount(env, metricType, start, end) {
+  const token = await googleToken(env);
+  const filter = `metric.type = "${metricType}" AND resource.type = "firestore_instance"`;
+  const params = new URLSearchParams({ filter, 'interval.startTime': start.toISOString(), 'interval.endTime': end.toISOString(), 'view': 'FULL', 'pageSize': '10000' });
+  const r = await fetch(`https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/timeSeries?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(d.error?.message || 'Cloud Monitoring metrics are unavailable.'); e.status = r.status; throw e; }
+  let total = 0;
+  for (const series of d.timeSeries || []) for (const point of series.points || []) total += Number(point.value?.int64Value || point.value?.doubleValue || 0);
+  return total;
+}
+async function usageSnapshot(env) {
+  const now = new Date(), start = pacificMidnightUtc(now);
+  const [reads, writes, deletes] = await Promise.all([
+    metricCount(env, 'firestore.googleapis.com/document/read_ops_count', start, now),
+    metricCount(env, 'firestore.googleapis.com/document/write_ops_count', start, now),
+    metricCount(env, 'firestore.googleapis.com/document/delete_ops_count', start, now)
+  ]);
+  const item = (used, limit) => ({ used, limit, percent: Math.min(100, Math.round(used / limit * 1000) / 10), level: used >= limit ? 'limit' : used >= limit * .95 ? 'critical' : used >= limit * .8 ? 'warning' : 'normal' });
+  return { source: 'Cloud Monitoring (estimated, delayed)', sampledAt: now.toISOString(), resetAt: new Date(start.getTime() + 86400000).toISOString(), reads: item(reads, 50000), writes: item(writes, 20000), deletes: item(deletes, 20000), note: 'المؤشرات تقديرية وقد تتأخر عدة دقائق ولا تمثل كل العمليات المفوترة.' };
+}
+
+export default {
+  async fetch(request, env) {
+    const headers = cors(request, env);
+    const origin = request.headers.get('Origin') || '';
+    try {
+      // Preflight أولاً، قبل أي مسار أو تحقق من التوكن (المتصفح لا يرسل Authorization في OPTIONS).
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      // طلب من متصفح بأصل غير موثوق (ومنه null من file://) يُرفض؛ الاستجابة تحمل Vary/Methods/Headers فقط بلا Allow-Origin.
+      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح. افتح التطبيق عبر http://localhost أو من الرابط المنشور.' }, 403, headers);
+      const url = new URL(request.url);
+      if (request.method === 'GET' && url.pathname === '/health') return json({ ok: true, configured: !!(env.FIREBASE_PROJECT_ID && env.FIREBASE_WEB_API_KEY && env.GCP_SERVICE_ACCOUNT_EMAIL && env.GCP_SERVICE_ACCOUNT_PRIVATE_KEY), service: 'farm-manager-central-admin' }, 200, headers);
+      if (request.method !== 'POST') return json({ error: 'الطريقة غير مدعومة.' }, 405, { ...headers, Allow: 'GET, POST, OPTIONS' });
+      // التحقق من Firebase ID Token وصلاحية المدير المركزي كما كان، دون أي تعطيل.
+      const identity = await verifyFirebaseToken(request, env);
+      await requireCentral(identity, env);
+      const body = await request.json().catch(() => ({}));
+      if (url.pathname === '/central/status') return json({ isCentralAdmin: true }, 200, headers);
+      if (url.pathname === '/branches/list') return json({ branches: await listBranches(env) }, 200, headers);
+      if (url.pathname === '/branches/create') return json(await createBranch(body, identity, env), 200, headers);
+      if (url.pathname === '/branches/status') return json(await setBranchStatus(body, identity, env), 200, headers);
+      if (url.pathname === '/usage/firestore') return json(await usageSnapshot(env), 200, headers);
+      return json({ error: 'المسار غير موجود.' }, 404, headers);
+    } catch (e) {
+      const status = e.status || (String(e.message).includes('جلسة') || String(e.message).includes('رمز') ? 401 : 500);
+      return json({ error: (e && e.message) || 'حدث خطأ غير متوقع.' }, status, headers);
+    }
+  }
+};
