@@ -13,7 +13,7 @@ for (const relative of ['app-version.js', 'www/app-version.js', 'android/app/src
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, js);
 }
-for (const relative of ['www/app-version.json']) {
+for (const relative of ['www/app-version.json', 'android/app/src/main/assets/public/app-version.json']) {
   const target = path.join(root, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, json);
