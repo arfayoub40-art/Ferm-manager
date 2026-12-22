@@ -2132,7 +2132,7 @@ function editor(k){
    ['sowing_date','seed_quality','seed_generation','seed_dose_per_ha','sowing_method','seed_quality_new','seed_generation_new'].forEach(key=>delete obj[key]);
   }else if(!obj.photo||obj.photo instanceof File)obj.photo=null;
   if(k==='products'&&!String(obj.code||'').trim())obj.code=productCodeNext();
-  if(k==='farmers')obj.code=farmerCodeNext();
+  if(k==='farmers'){obj.code=farmerCodeNext();if(!obj.createdAt)obj.createdAt=new Date().toISOString();}
   if(obj.unit==='Autre'&&obj.unit_other)obj.unit=obj.unit_other;delete obj.unit_other;
   if(['entries','exits'].includes(k)){
    const transactionId=id(),createdAt=new Date().toISOString(),records=[];
@@ -2190,7 +2190,7 @@ function load(k){
  const orderDate=x=>{const master=orderForNumber(x.order_number);if(master?.date)return master.date;const line=get('order_lines').find(z=>String(z.order_number||'').trim()===String(x.order_number||'').trim()&&farmerKey(z.farmer)===farmerKey(x.farmer));return line?.date||'';};
  if(k==='order_lines')a.sort((x,y)=>dateValue(y.date)-dateValue(x.date));
  if(k==='distributions')a.sort((x,y)=>String(y.createdAt||y.updatedAt||y.date||'').localeCompare(String(x.createdAt||x.updatedAt||x.date||'')));
- if(k==='farmers'){const originalOrder=new Map(all.map((x,i)=>[String(x.id),i]));a.sort((x,y)=>{const tx=Date.parse(x.createdAt||x.updatedAt||'')||0,ty=Date.parse(y.createdAt||y.updatedAt||'')||0;return ty-tx||(originalOrder.get(String(x.id))??0)-(originalOrder.get(String(y.id))??0);});}
+ if(k==='farmers'){const originalOrder=new Map(all.map((x,i)=>[String(x.id),i]));a.sort((x,y)=>{const cx=/^\d+$/.test(String(x.code||'').trim())?Number(x.code):null,cy=/^\d+$/.test(String(y.code||'').trim())?Number(y.code):null;if(cx!=null&&cy!=null&&cx!==cy)return cy-cx;const tx=Date.parse(x.createdAt||x.updatedAt||'')||0,ty=Date.parse(y.createdAt||y.updatedAt||'')||0;return ty-tx||(originalOrder.get(String(x.id))??0)-(originalOrder.get(String(y.id))??0);});}
  const compactKeys=k==='order_lines'?['order_number','date','farmer','product','quantity','distributed_qty','remaining_qty','unit_price','line_total','unit']:k==='distributions'?['order_number','date','farmer','product','quantity','unit','notes']:k==='field_visits'?['date','farmer','plot_code','stage','weather']:k==='entries'?['date','product_code','product','product_type','quantity','unit','source','reference','notes']:k==='exits'?['date','product_code','product','product_type','quantity','unit','destination','source','reference','notes']:k==='products'?['code','name','type','source','reference','unit','unit_price','current_stock','alert']:k==='farmers'?['code','name','phone','commune','region','area','notes']:k==='farmer_files'?['farmer','farmer_code','commune','map_license','urea_license','program_license','investment_card','farmer_card','nif','check','invoice_stamp','notes','attachments']:d.fields.slice(0,Math.min(5,d.fields.length)).map(x=>x[0]),hiddenOrderMeta=['order_lines','distributions'].includes(k)?new Set(['date','product_code','product_type','source','reference']):new Set(),extraFields=['order_lines','distributions','products','farmers','farmer_files'].includes(k)?[]:d.fields.filter(([key])=>!compactKeys.includes(key)&&!hiddenOrderMeta.has(key));
  const summary=k==='order_lines'?'':renderProductTotals(k,all); // إخفاء جدول الملخص التجميعي في تفاصيل الطلبيات فقط
  const hasExtraColumn=!['order_lines','distributions','entries','exits','products','farmers','farmer_files'].includes(k);
@@ -2367,15 +2367,35 @@ function showFarmUpdatePrompt(version, onUpdate, message='يتوفر تحديث 
  now.textContent='🔄 تحديث الآن';now.onclick=async()=>{now.disabled=true;now.textContent='جارٍ التحضير…';try{const r=await onUpdate();if(r&&r.status){now.disabled=false;now.textContent='🔄 إعادة المحاولة / فتح المثبت';}}catch(error){now.disabled=false;now.textContent='🔄 إعادة المحاولة';console.error('Farm update prompt:',error);}};
  actions.append(now);panel.append(title,detail,actions);overlay.appendChild(panel);document.body.appendChild(overlay);
 }
+function isFarmDesktop(){return !!(window.farmDesktop&&window.farmDesktop.isDesktop);}
+async function checkFarmDesktopUpdate(options={}){
+ const silent=options.silent!==false,status=document.getElementById('updateStatus');
+ try{
+  const response=await fetch(FARM_GITHUB_RELEASE_API,{cache:'no-store',headers:{'Accept':'application/vnd.github+json'}});
+  if(!response.ok)throw new Error(response.status===404?'لا يوجد إصدار منشور بعد.':'تعذر الاتصال بخدمة التحديث.');
+  const release=await response.json(),latest=String(release.tag_name||'').replace(/^v/i,'').trim();
+  const asset=(release.assets||[]).find(a=>/\.exe$/i.test(a.name||''));
+  if(!latest||compareFarmVersions(latest,FARM_APP_VERSION)<=0){if(status)status.textContent='التطبيق محدّث. الإصدار الحالي: '+FARM_APP_VERSION;return {available:false,latest};}
+  if(!asset)throw new Error('يتوفر إصدار '+latest+' لكن ملف تثبيت الويندوز غير مرفق به.');
+  if(status)status.textContent='يتوفر تحديث جديد: '+latest;
+  showFarmUpdatePrompt(latest,async()=>{await window.farmDesktop.openExternal(asset.browser_download_url);return {status:'browser_download'};},'يتوفر إصدار جديد لنسخة الويندوز. نزّل المثبّت وشغّله فوق النسخة الحالية.');
+  return {available:true,latest};
+ }catch(err){if(status&&!silent)status.textContent=err.message||'تعذر فحص التحديث.';return {available:false,error:err};}
+}
 async function checkFarmWebUpdate(){
+ if(isFarmDesktop())return checkFarmDesktopUpdate({silent:true});
  const cap=window.Capacitor;
  if(cap&&typeof cap.isNativePlatform==='function'&&cap.isNativePlatform())return {available:false,native:true};
+ // النسخة المحلية (file://) لا تتغير بإعادة التحميل؛ فلا نعرض لها نافذة إجبارية لا تنتهي.
+ if(location.protocol==='file:')return {available:false,local:true};
  try{
+  // إذا أعدنا التحميل للتو ولم يتغير الإصدار، لا نكرر النافذة لمدة 30 دقيقة.
+  const lastTry=Number(sessionStorage.getItem('farm_web_update_try')||0);if(Date.now()-lastTry<30*60*1000&&new URL(location.href).searchParams.has('_u'))return {available:false,retried:true};
   const response=await fetch(FARM_WEB_VERSION_URL+'?t='+Date.now(),{cache:'no-store',headers:{'Accept':'application/json'}});
   if(!response.ok)return {available:false};
   const data=await response.json();const latest=String(data.version||'').trim();
   if(!latest||compareFarmVersions(latest,FARM_APP_VERSION)<=0)return {available:false,latest};
-  showFarmUpdatePrompt(latest,async()=>{try{if(window.caches){const n=await caches.keys();await Promise.all(n.filter(x=>x.startsWith('farm-manager-')).map(x=>caches.delete(x)));}const rs=await navigator.serviceWorker?.getRegistrations?.();if(rs)await Promise.all(rs.map(r=>r.update().catch(()=>{})));}catch(e){}const u=new URL(location.href);u.searchParams.set('_u',String(Date.now()));location.replace(u.toString());},'تم نشر نسخة أحدث من التطبيق. التحديث إجباري للمتابعة.');
+  showFarmUpdatePrompt(latest,async()=>{try{if(window.caches){const n=await caches.keys();await Promise.all(n.filter(x=>x.startsWith('farm-manager-')).map(x=>caches.delete(x)));}const rs=await navigator.serviceWorker?.getRegistrations?.();if(rs)await Promise.all(rs.map(r=>r.update().catch(()=>{})));}catch(e){}try{sessionStorage.setItem('farm_web_update_try',String(Date.now()));}catch(e){}const u=new URL(location.href);u.searchParams.set('_u',String(Date.now()));location.replace(u.toString());},'تم نشر نسخة أحدث من التطبيق. التحديث إجباري للمتابعة.');
   return {available:true,latest};
  }catch(error){return {available:false,error};}
 }
@@ -2398,6 +2418,7 @@ async function startFarmAppUpdate(url,version=''){
  return {status:'browser_download'};
 }
 async function checkFarmAppUpdate(options={}){
+ if(isFarmDesktop())return checkFarmDesktopUpdate(options);
  const silent=options.silent!==false;
  const status=document.getElementById('updateStatus');
  const link=document.getElementById('downloadAppUpdate');
@@ -3201,5 +3222,94 @@ html,body{overflow-x:clip!important;overflow-y:visible!important}
 (function(){const v=document.getElementById('view');if(!v)return;
  const mark=()=>v.querySelectorAll('.tablewrap td').forEach(c=>{if(!c.querySelector('button')&&c.textContent.trim().length>24)c.classList.add('fm-long');});
  new MutationObserver(mark).observe(v,{childList:true,subtree:true});mark();})();
+</script>
+<script id="fmRenumberJs">
+(function(){
+ const view=document.getElementById('view');if(!view)return;
+ const LINK=['land_plots','farmer_files','orders','order_lines','distributions','field_visits','fertilizer_programs','pv_records'];
+ const LABEL={land_plots:'القطع الأرضية',farmer_files:'ملفات الفلاحين',orders:'الطلبيات',order_lines:'تفاصيل الطلبيات',distributions:'التوزيعات',field_visits:'الزيارات الميدانية',fertilizer_programs:'برامج التسميد',pv_records:'محاضر PV'};
+ function regTime(f){
+  const c=Date.parse(f.createdAt||'');if(c>0)return {t:c,src:'تاريخ التسجيل'};
+  const sid=String(f.id||'');
+  if(/^[0-9a-z]{12,14}$/.test(sid)){const v=parseInt(sid.slice(0,8),36);if(v>1.5e12&&v<2.2e12)return {t:v,src:'من معرّف السجل'};}
+  return {t:null,src:'غير معروف — حسب الكود القديم'};
+ }
+ const oldNum=f=>/^\d+$/.test(String(f.code||'').trim())?Number(f.code):1e9;
+ function plan(){
+  const list=get('farmers').map(f=>Object.assign({f},regTime(f)));
+  list.sort((a,b)=>{
+   if(a.t==null&&b.t==null)return oldNum(a.f)-oldNum(b.f)||String(a.f.name||'').localeCompare(String(b.f.name||''),'ar');
+   if(a.t==null)return -1;if(b.t==null)return 1;
+   return a.t-b.t||oldNum(a.f)-oldNum(b.f);
+  });
+  list.forEach((x,i)=>{x.newCode=String(i+1);});
+  const byId=new Map(list.map(x=>[String(x.f.id),x])),byName=new Map();
+  list.forEach(x=>{const k=farmerKey(x.f.name);byName.set(k,(byName.get(k)||[]).concat(x));});
+  const stats=[],changes={};
+  for(const c of LINK){
+   const rows=get(c),st={c,total:0,ok:0,fixId:0,fixName:0,fixCode:0,orphans:[],ambiguous:[]};let touched=false;
+   const out=rows.map(r=>{
+    if(!r||typeof r!=='object')return r;
+    const hasFarmer=!!(r.farmer||r.farmer_id);
+    if(!hasFarmer&&c!=='farmer_files')return r;
+    st.total++;
+    let t=r.farmer_id?byId.get(String(r.farmer_id)):null;
+    if(!t&&r.farmer){const m=byName.get(farmerKey(r.farmer))||[];if(m.length===1)t=m[0];else if(m.length>1){st.ambiguous.push(r.farmer);}}
+    const n=Object.assign({},r);
+    if(t){
+     if(String(r.farmer_id||'')!==String(t.f.id)){n.farmer_id=t.f.id;st.fixId++;}
+     if(r.farmer&&r.farmer!==t.f.name){n.farmer=t.f.name;st.fixName++;}
+     if(c==='farmer_files'&&String(r.farmer_code||'')!==t.newCode){n.farmer_code=t.newCode;st.fixCode++;}
+    }else{
+     st.orphans.push(r.farmer||'(بلا اسم)');
+     if(c==='farmer_files'&&r.farmer_code){n.farmer_code='';st.fixCode++;}
+    }
+    if(t&&JSON.stringify(n)===JSON.stringify(r))st.ok++;
+    if(JSON.stringify(n)!==JSON.stringify(r)){touched=true;return n;}
+    return r;
+   });
+   if(touched)changes[c]=out;
+   stats.push(st);
+  }
+  return {list,stats,changes};
+ }
+ async function run(p){
+  try{exportFarmBackup();}catch(e){console.warn('backup',e);}
+  const results=[];
+  const farmers=p.list.map(x=>Object.assign({},x.f,{code:x.newCode},(!x.f.createdAt&&x.t)?{createdAt:new Date(x.t).toISOString()}:{})).reverse();
+  results.push(['الفلاحون',await put('farmers',farmers)]);
+  for(const c of Object.keys(p.changes))results.push([LABEL[c]||c,await put(c,p.changes[c])]);
+  return results;
+ }
+ function modal(html){
+  document.getElementById('fmRenumberModal')?.remove();
+  const o=document.createElement('div');o.id='fmRenumberModal';
+  o.style.cssText='position:fixed;inset:0;z-index:9600;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:12px';
+  o.innerHTML='<div style="background:#fff;color:#183426;border-radius:14px;max-width:760px;width:100%;max-height:92vh;overflow:auto;padding:16px;direction:rtl">'+html+'</div>';
+  document.body.appendChild(o);return o;
+ }
+ function openPlan(){
+  if(currentRole!=='admin'){alert('هذه العملية للمدير فقط.');return;}
+  const p=plan();if(!p.list.length){alert('لا يوجد فلاحون.');return;}
+  const rowsHtml=p.list.slice().reverse().map(x=>'<tr><td><b>'+x.newCode+'</b></td><td>'+esc(x.f.name||'')+'</td><td>'+esc(x.f.code||'—')+'</td><td>'+(x.t?new Date(x.t).toLocaleDateString('fr-DZ'):'؟')+'</td><td>'+esc(x.src)+'</td></tr>').join('');
+  const st=p.stats.filter(s=>s.total).map(s=>'<tr><td>'+LABEL[s.c]+'</td><td>'+s.total+'</td><td>'+s.fixId+'</td><td>'+s.fixName+'</td><td>'+s.fixCode+'</td><td'+(s.orphans.length?' style="color:#a9312a;font-weight:700"':'')+'>'+s.orphans.length+'</td></tr>').join('');
+  const unknown=p.list.filter(x=>x.t==null).length;
+  const o=modal('<h3 style="margin-top:0">🔢 إعادة ترقيم الفلاحين</h3><p>الترتيب: <b>الأقدم تسجيلاً = 1</b> ثم يتزايد حتى آخر فلاح مضاف، ويُعرض في القائمة من الأحدث إلى الأقدم. سيُنزَّل ملف نسخة احتياطية تلقائياً قبل التنفيذ.</p>'+(unknown?'<p style="color:#a9312a">⚠️ '+unknown+' فلاح بلا تاريخ تسجيل معروف؛ رُتّبوا حسب كودهم القديم ووُضعوا أولاً. راجع الجدول قبل التأكيد.</p>':'')+'<div style="overflow:auto;max-height:38vh"><table style="width:100%;border-collapse:collapse" border="1"><thead><tr><th>الكود الجديد</th><th>الفلاح</th><th>الكود القديم</th><th>التسجيل</th><th>المصدر</th></tr></thead><tbody>'+rowsHtml+'</tbody></table></div><h4>فحص الترابط</h4><div style="overflow:auto"><table style="width:100%;border-collapse:collapse" border="1"><thead><tr><th>القسم</th><th>سجلات</th><th>ربط معرّف</th><th>توحيد اسم</th><th>تحديث كود</th><th>يتيمة</th></tr></thead><tbody>'+(st||'<tr><td colspan="6">لا سجلات مرتبطة</td></tr>')+'</tbody></table></div><p style="font-size:13px">«يتيمة» = سجلات باسم فلاح غير موجود في القائمة؛ لا تُحذف ولا تُعدّل (إلا مسح الكود القديم من ملف الفلاح).</p><div style="display:flex;gap:8px;margin-top:10px"><button type="button" id="fmRnGo" style="flex:1;background:#176b43;color:#fff;border:0;border-radius:10px;padding:12px;font:inherit;font-weight:700">تأكيد وتنفيذ</button><button type="button" id="fmRnNo" style="flex:1;border:1px solid #9fc8aa;background:#fff;border-radius:10px;padding:12px;font:inherit">إلغاء</button></div>');
+  o.querySelector('#fmRnNo').onclick=()=>o.remove();
+  o.querySelector('#fmRnGo').onclick=async()=>{
+   const b=o.querySelector('#fmRnGo');b.disabled=true;b.textContent='جارٍ التنفيذ…';
+   const res=await run(p),bad=res.filter(r=>!r[1]).length;
+   o.firstChild.innerHTML='<h3 style="margin-top:0">'+(bad?'⚠️ تم التنفيذ محلياً':'✅ تمت إعادة الترقيم')+'</h3><ul>'+res.map(r=>'<li>'+r[0]+': '+(r[1]?'محفوظ ومزامَن':'حُفظ محلياً — بانتظار المزامنة')+'</li>').join('')+'</ul><p>الكود القادم تلقائياً: <b>'+farmerCodeNext()+'</b></p><button type="button" id="fmRnClose" style="width:100%;padding:12px;border-radius:10px;border:0;background:#176b43;color:#fff;font:inherit">إغلاق</button>';
+   o.querySelector('#fmRnClose').onclick=()=>{o.remove();render();};
+  };
+ }
+ function addBtn(){
+  if(active!=='farmers'||currentRole!=='admin')return;
+  const r=document.getElementById('refresh');if(!r||document.getElementById('fmRenumber'))return;
+  const b=document.createElement('button');b.type='button';b.id='fmRenumber';b.className=r.className;b.textContent='🔢 إعادة ترقيم الفلاحين';b.onclick=openPlan;r.after(b);
+ }
+ new MutationObserver(addBtn).observe(view,{childList:true,subtree:true});addBtn();
+ window.fmRenumber={plan,run,openPlan};
+})();
 </script>
 </body></html>
