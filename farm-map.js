@@ -1,0 +1,129 @@
+/* خريطة المزارع + متابعة الصحة النباتية ميدانياً. تعتمد على get/put/canSee/canDoAction/visitMatchesPlot من index.html. */
+(function(){
+  'use strict';
+  const OVERDUE_DAYS=14, ALGERIA=[35.55,6.17];
+  const COLORS={'سيء':'#d32f2f','متوسط':'#ef8c00','جيد':'#2e7d32',none:'#607d8b'};
+  const $id=id=>document.getElementById(id);
+  const hasGps=p=>p&&p.gps_lat!==null&&p.gps_lat!==undefined&&p.gps_lat!==''&&p.gps_lng!==null&&p.gps_lng!==undefined&&p.gps_lng!==''&&Number.isFinite(Number(p.gps_lat))&&Number.isFinite(Number(p.gps_lng));
+  const pos=p=>[Number(p.gps_lat),Number(p.gps_lng)];
+  const name=p=>p.plot_name||p.plot_code||'قطعة';
+
+  const style=document.createElement('style');
+  style.textContent='.fm-map{position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:#fff;color:#1b2b20;direction:rtl;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}'
+   +'.fm-map .bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;align-items:center}.fm-map button,.fm-map select{padding:8px 10px;border:1px solid #b8c9bd;border-radius:8px;background:#fff;color:#1b2b20;font:inherit}'
+   +'.fm-map button.on{background:#2e7d32;color:#fff}.fm-map .canvas{flex:1;min-height:0;direction:ltr}.fm-map .info{padding:8px;font-size:14px}.fm-map .leaflet-popup-content{direction:rtl;text-align:right}';
+  document.head.appendChild(style);
+
+  function health(plot){
+    const visits=get('field_visits').filter(v=>visitMatchesPlot(v,plot)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+    const last=visits[0]||null;
+    const status=(visits.find(v=>v.plant_status)||{}).plant_status||'';
+    const age=last&&last.date?Math.floor((Date.now()-new Date(last.date).getTime())/86400000):null;
+    return {last,status,age,overdue:age===null||age>OVERDUE_DAYS};
+  }
+
+  function popup(p){
+    const h=health(p),v=h.last||{};
+    const row=(label,value)=>value?`<br><b>${label}:</b> ${esc(value)}`:'';
+    return `<b>${esc(name(p))}</b>${row('الفلاح',p.farmer)}${row('المساحة (هكتار)',p.area)}${row('حالة النبات',h.status||'غير محددة')}`
+      +row('آخر معاينة',v.date?`${v.date} (منذ ${h.age} يوم)`:'لا توجد')+row('الآفات',v.pests)+row('المشاكل',v.problems)+row('التوصيات',v.recommendations)+row('الزيارة القادمة',v.next_date)
+      +`<br><b>إحداثيات GPS:</b> ${Number(p.gps_lat).toFixed(7)}, ${Number(p.gps_lng).toFixed(7)}`
+      +`<br><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">📍 عرض النقطة نفسها على Google Maps</a>`
+      +`<br><a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">الاتجاهات إلى إحداثيات القطعة</a>`;
+  }
+
+  /* options.pick(lat,lng) => وضع اختيار الموقع لنموذج قطعة جديدة */
+  function openMap(options={}){
+    if(!window.L){alert('تعذر تحميل مكتبة الخريطة.');return;}
+    document.querySelector('.fm-map')?.remove();
+    const picking=typeof options.pick==='function';
+    const canPlace=!picking&&(currentRole==='admin'||canDoAction('land_plots','update'));
+    const box=document.createElement('div');box.className='fm-map';
+    box.innerHTML=`<div class="bar"><button type="button" data-a="close">✕ إغلاق</button><button type="button" data-a="me">📍 موقعي</button>
+      ${picking?'<button type="button" data-a="ok">✔ تأكيد الموقع</button>':`<select data-a="filter"><option value="">كل القطع</option><option value="سيء">🔴 حالة سيئة</option><option value="متوسط">🟠 متوسطة</option><option value="جيد">🟢 جيدة</option><option value="overdue">⏰ بدون معاينة منذ ${OVERDUE_DAYS} يوماً</option></select>`}
+      ${canPlace?'<select data-a="place"><option value="">تحديد/تغيير موقع قطعة…</option></select>':''}</div>
+      <div class="canvas"></div><div class="info">${picking?'اضغط على الخريطة لوضع موقع القطعة.':'اضغط على قطعة لعرض حالتها، أو على أي مكان لمعرفة أقرب قطعة.'}</div>`;
+    document.body.appendChild(box);
+    const info=box.querySelector('.info'),q=a=>box.querySelector(`[data-a="${a}"]`);
+    const map=L.map(box.querySelector('.canvas')).setView(ALGERIA,6);
+    const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'}).addTo(map);
+    const streets=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+    L.control.layers({'قمر صناعي':satellite,'خريطة':streets}).addTo(map);
+    const markers=L.layerGroup().addTo(map);
+    let picked=null,pickMarker=null,accuracy='';
+    const close=()=>{map.remove();box.remove();};
+    const setPick=(lat,lng,acc)=>{picked=[lat,lng];accuracy=acc;if(pickMarker)pickMarker.setLatLng(picked);else pickMarker=L.circleMarker(picked,{radius:10,color:'#1565c0',fillOpacity:.8}).addTo(map);info.textContent=`الموقع المختار: ${lat.toFixed(6)}, ${lng.toFixed(6)}`;};
+
+    function draw(fit){
+      markers.clearLayers();
+      const filter=q('filter')?.value||'',points=[];
+      get('land_plots').filter(hasGps).forEach(p=>{
+        const h=health(p);
+        if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
+        points.push(pos(p));
+        L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).addTo(markers);
+      });
+      if(fit&&points.length)if(points.length===1)map.setView(points[0],18);else if(points.length>1)map.fitBounds(points,{padding:[30,30],maxZoom:18});
+      if(!picking&&!points.length)info.textContent='لا توجد قطع بإحداثيات GPS ضمن هذا العرض. استعمل «تحديد/تغيير موقع قطعة».';
+    }
+
+    if(canPlace)get('land_plots').forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=`${hasGps(p)?'✔':'✖'} ${name(p)} — ${p.farmer||''}`;q('place').appendChild(o);});
+
+    async function place(lat,lng){
+      const id=q('place').value,plot=get('land_plots').find(p=>String(p.id)===id);
+      if(!plot||!confirm(`حفظ هذا الموقع للقطعة «${name(plot)}»؟`))return;
+      const next={...plot,gps_lat:lat,gps_lng:lng,gps_accuracy:null,gps_saved_at:new Date().toISOString(),updatedAt:new Date().toISOString()};
+      try{
+        const ok=await put('land_plots',get('land_plots').map(p=>String(p.id)===id?next:p));
+        info.textContent=ok?'تم حفظ الموقع ومزامنته ✓':'حُفظ محلياً — تعذرت المزامنة الآن.';
+        q('place').value='';draw(false);
+      }catch(e){info.textContent='تعذر الحفظ: '+(e.message||e);}
+    }
+
+    map.on('click',e=>{
+      const {lat,lng}=e.latlng.wrap();
+      if(picking)return setPick(lat,lng,'');
+      if(q('place')?.value)return place(lat,lng);
+      const near=get('land_plots').filter(hasGps).map(p=>({p,d:map.distance([lat,lng],pos(p))})).sort((a,b)=>a.d-b.d)[0];
+      info.textContent=`${lat.toFixed(6)}, ${lng.toFixed(6)}`+(near?` — أقرب قطعة: ${name(near.p)} (${near.p.farmer||''}) على بعد ${near.d<1000?Math.round(near.d)+' م':(near.d/1000).toFixed(1)+' كم'}`:'');
+    });
+    q('close').onclick=close;
+    q('me').onclick=()=>{
+      if(!navigator.geolocation){info.textContent='GPS غير مدعوم في هذا الجهاز.';return;}
+      info.textContent='جارٍ تحديد الموقع...';
+      navigator.geolocation.getCurrentPosition(g=>{
+        if(!box.isConnected)return;
+        const {latitude:lat,longitude:lng}=g.coords,acc=Math.round(g.coords.accuracy||0);
+        map.setView([lat,lng],17);
+        if(picking)setPick(lat,lng,acc);
+        else{L.circle([lat,lng],{radius:acc,color:'#1565c0'}).addTo(map);info.textContent=`موقعك الحالي (الدقة ${acc} م).`;}
+      },()=>{info.textContent='تعذر تحديد الموقع. فعّل GPS واسمح للتطبيق بالوصول إلى الموقع.';},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+    };
+    if(q('filter'))q('filter').onchange=()=>draw(true);
+    if(q('ok'))q('ok').onclick=()=>{if(!picked){info.textContent='اختر موقعاً أولاً.';return;}options.pick(picked[0],picked[1],accuracy);close();};
+    draw(true);
+    if(picking&&options.current){setPick(options.current[0],options.current[1],'');map.setView(options.current,16);}
+  }
+  window.openFarmMap=openMap;
+
+  function button(id,text,onClick){const b=document.createElement('button');b.type='button';b.id=id;b.className='btn light';b.textContent=text;b.onclick=onClick;return b;}
+  function inject(){
+    const view=$id('view');if(!view)return;
+    if((active==='land_plots'||active==='dashboard')&&canSee('land_plots')&&!$id('openFarmMapBtn')){
+      const b=button('openFarmMapBtn','🗺️ خريطة المزارع والصحة النباتية',()=>openMap());b.style.margin='0 0 12px';view.prepend(b);
+    }
+    const capture=$id('capturePlotGps');
+    if(capture&&!$id('pickPlotOnMap')){
+      capture.after(button('pickPlotOnMap','🗺️ اختيار على الخريطة',()=>{
+        const form=capture.closest('form'),el=form.elements;
+        openMap({current:el.gps_lat.value&&el.gps_lng.value?[Number(el.gps_lat.value),Number(el.gps_lng.value)]:null,pick:(lat,lng,acc)=>{
+          el.gps_lat.value=String(lat);el.gps_lng.value=String(lng);el.gps_accuracy.value=String(acc);
+          if(el.location)el.location.value=`${lat.toFixed(6)}, ${lng.toFixed(6)}`;
+          $id('plotGpsStatus').textContent='تم اختيار الموقع. اضغط «حفظ» لحفظه مع القطعة.';
+        }});
+      }));
+    }
+  }
+  const view=$id('view');
+  if(view){new MutationObserver(inject).observe(view,{childList:true,subtree:true});inject();}
+})();

@@ -1,5 +1,5 @@
-const CACHE = 'farm-manager-v50';
-const CORE = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json'];
+const CACHE = 'farm-manager-v52';
+const CORE = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json', './farm-map.js', './vendor/leaflet.js', './vendor/leaflet.css'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)).then(() => self.skipWaiting()));
