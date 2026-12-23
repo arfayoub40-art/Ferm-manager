@@ -20,7 +20,7 @@ assert.ok(/const renderBeforeGrouping=render;\s*render=function\(\)\{const resul
 assert.ok(html.includes("else if(active==='worker_home')workerHomeView()"), 'worker home view must be rendered');
 for (const rel of ['sw.js','www/sw.js']) {
   const sw = fs.readFileSync(new URL(rel, root), 'utf8');
-  assert.match(sw, /const CACHE = 'farm-manager-v45';/, `${rel} must invalidate the old app shell cache`);
+  assert.match(sw, /const CACHE = 'farm-manager-v48';/, `${rel} must invalidate the old app shell cache`);
   assert.ok(sw.includes("fetch(request, { cache: 'no-store' })"), `${rel} must prefer fresh app assets over stale cache entries`);
 }
 console.log('Worker navigation tests passed: all permission-backed sections are reachable, group navigation preserves/rebuilds the content view, and the app shell cache is invalidated.');
