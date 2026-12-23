@@ -628,7 +628,7 @@ async function startCloudListeners(user){
     let dead=false,retryMs=2000,retryTimer=null,unsub=()=>{};
     const listen=()=>{unsub=root.doc(name).collection('records').onSnapshot({includeMetadataChanges:true},async snapshot=>{
       retryMs=2000;
-      let rawItems=snapshot.docs.map(doc=>({...doc.data(),id:(doc.data()||{}).id||doc.id}));
+      let rawItems=snapshot.docs.map(doc=>({...fsDecode(doc.data()),id:(doc.data()||{}).id||doc.id}));
       if(!snapshot.metadata?.fromCache&&!rescueChecked.has(name)){rescueChecked.add(name);collectDeviceOnlyRecords(name,rawItems);}
       // حماية سجل القطع والزيارات: لا نعتبر غياب سجل من لقطة Firestore أو
       // وصول مجموعة فارغة طلباً للحذف. الحذف الصريح محفوظ كوثيقة tombstone.
@@ -655,7 +655,7 @@ async function startCloudListeners(user){
       if(name==='land_plots'&&!rawItems.length&&!activeSeasonLegacy){
         try{
           const legacySnap=await window.firebaseDb.collection('users').doc(companyUid).collection('collections').doc('land_plots').collection('records').get();
-          if(!legacySnap.empty){rawItems=legacySnap.docs.map(doc=>doc.data());setSyncState('تم عرض سجلات القطع القديمة — لم تُحذف أو تُنقل من مصدرها',false);}
+          if(!legacySnap.empty){rawItems=legacySnap.docs.map(doc=>fsDecode(doc.data()));setSyncState('تم عرض سجلات القطع القديمة — لم تُحذف أو تُنقل من مصدرها',false);}
         }catch(legacyError){console.warn('تعذر فحص سجل القطع القديم:',legacyError);}
       }
       // أثناء اللقطة المحلية الأولى قد تكون ذاكرة Firestore غير مكتملة؛ لا نمسح
@@ -748,6 +748,9 @@ const defs={land_plots:{title:'سجل القطع الأرضية',fields:[['plot_
 const keys=[...Object.keys(defs),'fertilizer_programs','pv_records','admin_forms'],names=[['dashboard','الرئيسية'],['alerts','التنبيهات'],['weather_alerts','تنبيهات الطقس GPS'],['farmers','الفلاحون'],['land_plots','سجل القطع الأرضية'],['farmer_files','ملفات الفلاحين'],['field_visits','المتابعة الفلاحية'],['products','المنتجات والمخزون'],['order_lines','تفاصيل الطلبيات'],['distributions','التوزيعات'],['entries','دخول المخزن'],['exits','التحويلات'],['farmer_search','🔎 البحث عن فلاح'],['backup','حفظ واسترجاع البيانات'],['settings','الإعدادات'],['admin_forms','النماذج الإدارية'],['team_users','المستخدمون والصلاحيات'],['tasks','المهام والأرشيف'],['audit_logs','سجل العمليات']];let active='dashboard',activeProductGalleryId=null,activeFarmerCardId=null,activeProductCardId=null,activeOrderFarmerKey=null;const $=id=>document.getElementById(id);const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const money=n=>Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const farmCache={},productImagesCache=[];let cloudReady=false,activeUser=null,unsubscribeCloud=[];
 // حالة صور الزيارة مشتركة بوضوح مع معالجات النموذج لتفادي ReferenceError عند الحفظ.
 let visitSelectedFiles=[],visitDiagnosisResult=null;function productImageMarkup(productCode,productName,small=true){const product=get('products').find(p=>(productCode&&String(p.code||'')===String(productCode))||(productName&&String(p.name||'').trim().toLowerCase()===String(productName).trim().toLowerCase()));if(!product)return '';const im=productImagesCache.find(x=>x.productId===product.id);return im?`<img src="${im.dataUrl}" alt="${esc(product.name||'صورة المنتج')}" loading="lazy" style="width:${small?34:52}px;height:${small?34:52}px;object-fit:contain;vertical-align:middle;border-radius:6px;margin-inline-end:6px;background:#f5f8f5">`:''}function cacheLocal(k,a){try{const key=activeUser&&companyUid?'farm_'+companyUid+'_'+(activeSeasonLegacy?'legacy':activeSeasonId)+'_'+k:'farm_'+k;localStorage.setItem(key,JSON.stringify(a))}catch(e){console.warn('تعذر حفظ نسخة محلية',k,e)}}function get(k){return Array.isArray(farmCache[k])?farmCache[k]:[]}function auditRef(){return window.firebaseDb&&companyUid?window.firebaseDb.collection('users').doc(companyUid).collection('audit_logs'):null;}
+// Firestore لا يقبل قائمة داخل قائمة (مثل جدول محضر PV). نغلّف القائمة الداخلية عند الكتابة ونفكّها عند القراءة.
+function fsEncode(v,inArray=false){if(Array.isArray(v)){const a=v.map(x=>fsEncode(x,true));return inArray?{__fsArray:a}:a;}if(v&&Object.getPrototypeOf(v)===Object.prototype)return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,fsEncode(x)]));return v;}
+function fsDecode(v){if(Array.isArray(v))return v.map(fsDecode);if(v&&Object.getPrototypeOf(v)===Object.prototype){if(Array.isArray(v.__fsArray))return v.__fsArray.map(fsDecode);return Object.fromEntries(Object.entries(v).map(([k,x])=>[k,fsDecode(x)]));}return v;}
 function savePendingSync(k,next,previous=[]){
  try{
   const key='farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy');
@@ -868,7 +871,7 @@ async function flushPendingSync(){
      if(!row||row.id===undefined)continue;
      const ref=col.doc(String(row.id));
      await window.firebaseDb.runTransaction(async tx=>{
-      const remote=await tx.get(ref),remoteData=remote.exists?(remote.data()||{}):{};
+      const remote=await tx.get(ref),remoteData=remote.exists?fsDecode(remote.data()||{}):{};
       const localTime=Date.parse(row.updatedAt||row.modifiedAt||row.createdAt||'');
       const remoteTime=Date.parse(remoteData.updatedAt||remoteData.modifiedAt||remoteData.createdAt||'');
       const localComparable={...row},remoteComparable={...remoteData};delete localComparable._syncUpdatedAt;delete remoteComparable._syncUpdatedAt;
@@ -896,13 +899,13 @@ async function flushPendingSync(){
       return 'done';
      }
      if(op.type==='set'){
-      if(remote.exists&&sameRecord(remote.data(),op.data))return 'done';
-      if(!remote.exists){if(base!==0)return 'conflict';tx.set(ref,{...op.data,_syncUpdatedAt:stamp});return 'done';}
-      const remoteData=remote.data()||{};
-      if(!op.baseData){if(remoteStamp!==base)return 'conflict';tx.set(ref,{...op.data,_syncUpdatedAt:stamp});return 'done';}
+      if(remote.exists&&sameRecord(fsDecode(remote.data()),op.data))return 'done';
+      if(!remote.exists){if(base!==0)return 'conflict';tx.set(ref,fsEncode({...op.data,_syncUpdatedAt:stamp}));return 'done';}
+      const remoteData=fsDecode(remote.data()||{});
+      if(!op.baseData){if(remoteStamp!==base)return 'conflict';tx.set(ref,fsEncode({...op.data,_syncUpdatedAt:stamp}));return 'done';}
       const patch=buildConflictSafePatch(op.baseData,op.data,remoteData,stamp);
       if(!patch)return 'conflict';
-      if(Object.keys(patch).length>1)tx.update(ref,patch);
+      if(Object.keys(patch).length>1)tx.update(ref,fsEncode(patch));
       return 'done';
      }
      return 'done';
@@ -956,9 +959,9 @@ function put(k,a,options={}){
   const col=getSeasonCollectionsRef().doc(k).collection('records'),jobs=[],auditRecords=[],actor=window.firebaseAuth?.currentUser,stamp=Date.now()*1000+Math.floor(Math.random()*1000);
   const audit=(action,item,old)=>{if(!auditRef()||!actor)return;const logId=id();auditRecords.push({id:logId,collection:k,recordId:String(item?.id||old?.id||''),action,actorUid:actor.uid,actorEmail:actor.email||'',actorRole:currentRole,companyUid,seasonId:activeSeasonId||'legacy',at:new Date().toISOString(),summary:{name:item?.name||item?.farmer||item?.product||old?.name||old?.farmer||old?.product||'',order_number:item?.order_number||old?.order_number||null}});};
   for(const item of next){const key=String(item.id),old=before.get(key),ref=col.doc(key);
-   if(!old){jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(remote.exists){if(sameRecord(remote.data(),item))return;const e=new Error('sync-conflict');e.code='farm/sync-conflict';throw e;}tx.set(ref,{...item,_syncUpdatedAt:stamp});}));audit('create',item);continue;}
+   if(!old){jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(remote.exists){if(sameRecord(fsDecode(remote.data()),item))return;const e=new Error('sync-conflict');e.code='farm/sync-conflict';throw e;}tx.set(ref,fsEncode({...item,_syncUpdatedAt:stamp}));}));audit('create',item);continue;}
    const changed=Object.keys(buildConflictSafePatch(old,item,old,stamp)||{}).length>1;
-   if(changed){jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists){const e=new Error('sync-conflict');e.code='farm/sync-conflict';throw e;}const patch=buildConflictSafePatch(old,item,remote.data()||{},stamp);if(!patch){const e=new Error('sync-conflict');e.code='farm/sync-conflict';throw e;}if(Object.keys(patch).length>1)tx.update(ref,patch);}));audit('update',item,old);}
+   if(changed){jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists){const e=new Error('sync-conflict');e.code='farm/sync-conflict';throw e;}const patch=buildConflictSafePatch(old,item,fsDecode(remote.data()||{}),stamp);if(!patch){const e=new Error('sync-conflict');e.code='farm/sync-conflict';throw e;}if(Object.keys(patch).length>1)tx.update(ref,fsEncode(patch));}));audit('update',item,old);}
   }
   for(const old of previous)if(!after.has(String(old.id))&&(!protectedCollection||explicitDeleteIds.has(String(old.id)))){const ref=col.doc(String(old.id)),knownStamp=Number(old._syncUpdatedAt)||0;jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists)return;const remoteData=remote.data()||{},remoteStamp=Number(remoteData._syncUpdatedAt)||0;if(remoteStamp!==knownStamp)throw new Error('sync-conflict');if(protectedCollection)tx.set(ref,{...remoteData,id:String(old.id),_deleted:true,_deletedAt:new Date().toISOString(),_deletedBy:activeUser?.uid||null,_syncUpdatedAt:stamp});else tx.delete(ref);}));audit('delete',null,old);}
   if(k==='products')previous.filter(x=>!after.has(String(x.id))).forEach(product=>productImagesCache.filter(im=>im.productId===product.id).forEach(im=>{const ref=col.doc(String(im.id)),knownStamp=Number(im._syncUpdatedAt)||0;jobs.push(window.firebaseDb.runTransaction(async tx=>{const remote=await tx.get(ref);if(!remote.exists)return;const remoteStamp=Number((remote.data()||{})._syncUpdatedAt)||0;if(remoteStamp!==knownStamp)throw new Error('sync-conflict');tx.delete(ref);}));}));
