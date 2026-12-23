@@ -304,6 +304,26 @@ tbody tr:hover{background:#e4f1e8}
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script id="farm-store">
+// When localStorage is full, farm_* values overflow to IndexedDB. Existing data is never moved in advance.
+(function(){
+ if(typeof indexedDB==='undefined'){window.farmStoreReady=Promise.resolve();return;}
+ const P=Storage.prototype,G=P.getItem,S=P.setItem,R=P.removeItem,mem=new Map(),touched=new Set();
+ const mine=(s,k)=>s===window.localStorage&&String(k).startsWith('farm_');
+ const open=new Promise((ok,no)=>{const q=indexedDB.open('farm_overflow',1);q.onupgradeneeded=()=>q.result.createObjectStore('kv');q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);});
+ const write=(k,v)=>open.then(db=>new Promise((ok,no)=>{const t=db.transaction('kv','readwrite');v===null?t.objectStore('kv').delete(k):t.objectStore('kv').put(v,k);t.oncomplete=ok;t.onerror=t.onabort=()=>no(t.error);}));
+ const failed=e=>{console.error(e);window.alert('تعذر حفظ البيانات على هذا الجهاز. لا تغلق التطبيق وصدّر نسخة احتياطية.');};
+ P.getItem=function(k){return mine(this,k)&&mem.has(String(k))?mem.get(String(k)):G.call(this,k);};
+ P.setItem=function(k,v){
+  if(!mine(this,k))return S.call(this,k,v);
+  k=String(k);v=String(v);touched.add(k);
+  try{S.call(this,k,v);if(mem.delete(k))write(k,null).catch(failed);}
+  catch(e){mem.set(k,v);const s=this;write(k,v).then(()=>{if(mem.get(k)===v)R.call(s,k);}).catch(failed);}
+ };
+ P.removeItem=function(k){if(mine(this,k)){k=String(k);touched.add(k);mem.delete(k);write(k,null).catch(()=>{});}return R.call(this,k);};
+ window.farmStoreReady=open.then(db=>new Promise(ok=>{const t=db.transaction('kv'),c=t.objectStore('kv').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return;if(!touched.has(x.key))mem.set(x.key,x.value);x.continue();};t.oncomplete=t.onerror=t.onabort=()=>ok();})).catch(e=>console.warn(e));
+})();
+</script>
 <script src="auth-rbac.js"></script>
 <script src="./app-version.js"></script>
 <script>
@@ -479,7 +499,7 @@ function addSeasonSwitchButton(){
   b.after(r);
 }
 
-async function startCloudListeners(user){
+async function startCloudListeners(user){await window.farmStoreReady;
   if(window.farmPersistenceReady)await window.farmPersistenceReady;
   try{if(navigator.storage?.persist)await navigator.storage.persist();}catch(storageError){console.warn('Persistent browser storage permission unavailable:',storageError);}
   stopCloudListeners(); branchId=null; branchAccess='legacy'; window.farmCurrentWarehouseName='المخزن الرئيسي'; activeUser=user; cloudReady=false;
@@ -615,6 +635,7 @@ async function startCloudListeners(user){
   }
   const names=currentRole==='admin'?allNames:allNames.filter(n=>allowedCollections.has(n));
   const labels={land_plots:'سجل القطع',farmers:'الفلاحون',farmer_files:'ملفات الفلاحين',products:'المنتجات والمخزون',orders:'الطلبيات',order_lines:'تفاصيل الطلبيات',distributions:'التوزيعات',entries:'دخول المخزن',exits:'التحويلات',field_visits:'المتابعة الفلاحية',fertilizer_programs:'برامج التسميد',pv_records:'محاضر PV',admin_forms:'أرشيف النماذج الإدارية'};
+  let legacyPlotsRead=null;
   const seen=new Set(),serverSeen=new Set(),failed=new Set(),rescueChecked=new Set();window.farmServerCollectionsReady=false;
   names.forEach(name=>{try{const key='farm_'+companyUid+'_'+(activeSeasonLegacy?'legacy':activeSeasonId)+'_'+name;const cached=JSON.parse(localStorage.getItem(key)||'[]');farmCache[name]=Array.isArray(cached)?cached:[];}catch{farmCache[name]=[];}});
   // الدخول للواجهة بعد التحقق من الحساب، دون انتظار كل مجموعات البيانات.
@@ -654,7 +675,8 @@ async function startCloudListeners(user){
       // من المسار السابق دون حذفها أو نقلها أو الكتابة فوقها في Firebase.
       if(name==='land_plots'&&!rawItems.length&&!activeSeasonLegacy){
         try{
-          const legacySnap=await window.firebaseDb.collection('users').doc(companyUid).collection('collections').doc('land_plots').collection('records').get();
+          if(!legacyPlotsRead)legacyPlotsRead=window.firebaseDb.collection('users').doc(companyUid).collection('collections').doc('land_plots').collection('records').get().catch(e=>{legacyPlotsRead=null;throw e;});
+          const legacySnap=await legacyPlotsRead;
           if(!legacySnap.empty){rawItems=legacySnap.docs.map(doc=>fsDecode(doc.data()));setSyncState('تم عرض سجلات القطع القديمة — لم تُحذف أو تُنقل من مصدرها',false);}
         }catch(legacyError){console.warn('تعذر فحص سجل القطع القديم:',legacyError);}
       }
@@ -667,7 +689,7 @@ async function startCloudListeners(user){
       }
       try{const q=JSON.parse(localStorage.getItem('farm_pending_sync_'+(companyUid||'local')+'_'+(activeSeasonId||'legacy'))||'{}'),ops=q[name]?.ops||[];if(ops.length){const m=new Map(rawItems.map(r=>[String(r.id),r]));ops.forEach(op=>op.type==='delete'?m.delete(String(op.id)):m.set(String(op.id),op.data));rawItems=[...m.values()];}}catch(e){console.warn(e);}
       if(name==='products'){productImagesCache.splice(0,productImagesCache.length,...rawItems.filter(x=>x&&x.kind==='product_image'));const items=rawItems.filter(x=>!x||x.kind!=='product_image');farmCache[name]=items;cacheLocal(name,items);}else{farmCache[name]=rawItems;cacheLocal(name,rawItems);}
-      failed.delete(name);
+      failed.delete(name);if(name==='farmers'&&!snapshot.metadata?.fromCache)setTimeout(warnDuplicateFarmerCodes,500);
       if(!seen.has(name))seen.add(name);
       if(snapshot.metadata?.fromCache)serverSeen.delete(name);else serverSeen.add(name);
       cloudReady=seen.size===names.length;
@@ -927,7 +949,7 @@ async function flushPendingSync(){
 }
 window.addEventListener('online',async()=>{setSyncState('عاد الاتصال — جارٍ إرسال التعديلات المحفوظة محلياً...',false);if(branchId&&activeUser){if(await verifyBranchStatus(activeUser,'server'))setTimeout(flushPendingSync,400);}else setTimeout(flushPendingSync,400);});
 window.addEventListener('offline',()=>{setSyncState('دون اتصال — تُحفظ التعديلات على هذا الجهاز وتنتظر عودة الإنترنت؛ لا تصل إلى الأجهزة الأخرى قبل المزامنة',false);});
-setInterval(()=>{if(activeUser&&branchId&&navigator.onLine)verifyBranchStatus(activeUser,'server');},15000);
+setInterval(()=>{if(!document.hidden&&activeUser&&branchId&&navigator.onLine)verifyBranchStatus(activeUser,'server');},15*60*1000);
 function permissionCollectionKey(k){return ({engineer_space:'field_visits',fertilizer_program:'fertilizer_programs',fertilizer_archive:'fertilizer_programs',pv_archive:'pv_records',farmer_search:'farmers',tracking:'orders'})[k]||k;}
 function canDoAction(k,action){if(currentRole==='admin')return true;const access=currentAccess&&currentAccess[permissionCollectionKey(k)];return !!(access&&access[action]===true);}
 function put(k,a,options={}){
@@ -946,6 +968,8 @@ function put(k,a,options={}){
   next=[...input,...retained];
  }
  const before=new Map(previous.map(x=>[String(x.id),x])),after=new Map(next.map(x=>[String(x.id),x]));
+ const tooBig=[...after].find(([rid,row])=>JSON.stringify(row)!==JSON.stringify(before.get(rid))&&new TextEncoder().encode(JSON.stringify(row)).length>950000);
+ if(tooBig){alert('لم يُحفظ التعديل: حجم السجل يتجاوز حد المزامنة (1 ميغابايت). قلّل عدد الصور في هذا السجل ثم أعد الحفظ.');return Promise.resolve(false);}
  if(activeUser&&currentRole!=='admin'){
   const needs={create:next.some(row=>!before.has(String(row.id))),update:next.some(row=>{const old=before.get(String(row.id));return old&&JSON.stringify(old)!==JSON.stringify(row);}),delete:previous.some(row=>!after.has(String(row.id))&&(!protectedCollection||explicitDeleteIds.has(String(row.id))))};
   const denied=Object.keys(needs).filter(action=>needs[action]&&!canDoAction(k,action));
@@ -1426,6 +1450,7 @@ function visitMatchesPlot(visit,plot){
  const matches=get('land_plots').filter(p=>recordMatchesFarmer(p,owner)&&String(p.plot_code||'').trim().toLowerCase()===code);
  return matches.length===1&&String(matches[0].id)===String(plot.id);
 }
+function warnDuplicateFarmerCodes(){const byCode=new Map();get('farmers').forEach(f=>{const c=String(f.code||'').trim();if(c)byCode.set(c,[...(byCode.get(c)||[]),f.name||'']);});const dup=[...byCode].filter(([,n])=>n.length>1);const sig=JSON.stringify(dup);if(!dup.length||window.__dupCodes===sig)return;window.__dupCodes=sig;alert('تنبيه: رموز فلاحين مكررة\n'+dup.slice(0,10).map(([c,n])=>c+': '+n.join(' / ')).join('\n')+'\nصحّح الرمز يدوياً من سجل الفلاحين.');}
 function farmerCodeNext(){const nums=get('farmers').map(f=>{const m=String(f.code||'').trim().match(/^(\d+)$/);return m?Number(m[1]):0;});return String(Math.max(0,...nums)+1);}
 function farmerListMarkup(){return get('farmers').map(f=>`<option value="${esc(f.name||'')}" label="${esc([f.code,f.phone,f.commune].filter(Boolean).join(' — '))}"></option>`).join('');}
 function attachFarmerAssist(form){const farmer=form.elements.farmer;if(!farmer)return;const listId='farmFarmerOptions';let list=document.getElementById(listId);if(!list){list=document.createElement('datalist');list.id=listId;list.innerHTML=get('farmers').map(f=>`<option value="${esc(f.name||'')}" label="${esc([f.code,f.phone,f.commune].filter(Boolean).join(' — '))}"></option>`).join('');form.appendChild(list);}farmer.setAttribute('list',listId);const update=()=>{const f=findFarmerByName(farmer.value);if(!f)return;form.dataset.linkedFarmerId=f.id||'';[['farmer_code',f.code],['commune',f.commune]].forEach(([k,v])=>{const el=form.elements[k];if(el&&v){el.value=v;el.readOnly=true;}});};farmer.addEventListener('change',update);farmer.addEventListener('input',()=>{if(!findFarmerByName(farmer.value)){delete form.dataset.linkedFarmerId;['farmer_code','commune'].forEach(k=>{const el=form.elements[k];if(el){el.readOnly=false;if(k==='farmer_code'||k==='commune')el.value='';}});}});update();}
@@ -1544,7 +1569,7 @@ function startWeatherAlertMonitor(){
  if(weatherMonitorStarted||!activeUser||!['admin','field'].includes(currentRole))return;
  weatherMonitorStarted=true;
  setTimeout(()=>scanWeatherAlerts({silent:true}),5000);
- window.__farmWeatherAlertTimer=setInterval(()=>scanWeatherAlerts({silent:true}),45*60*1000);
+ window.__farmWeatherAlertTimer=setInterval(()=>{if(!document.hidden)scanWeatherAlerts({silent:true});},45*60*1000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&navigator.onLine)scanWeatherAlerts({silent:true});});
 }
 async function fetchPlotForecast(plot){
@@ -1567,10 +1592,14 @@ function assessPlotWeather(plot,forecast){
 }
 async function scanWeatherAlerts(options={}){
  if(weatherScanRunning||!activeUser||!window.firebaseDb||!navigator.onLine||!['admin','field'].includes(currentRole))return {created:0,checked:0};
+ const scanKey='farm_weather_scan_'+companyUid+'_'+(activeSeasonId||'legacy');
+ if(options.silent&&Date.now()-Number(localStorage.getItem(scanKey)||0)<3*60*60*1000)return {created:0,checked:0};
  weatherScanRunning=true;let created=0,checked=0,errors=0;const ref=weatherAlertRef();
+ let known=new Set();try{known=new Set(JSON.parse(localStorage.getItem(scanKey+'_ids')||'[]'));}catch(e){}
  try{
   const plots=get('land_plots').filter(p=>p&&p.id!==undefined&&p.gps_lat!==''&&p.gps_lat!==null&&p.gps_lat!==undefined&&p.gps_lng!==''&&p.gps_lng!==null&&p.gps_lng!==undefined&&Number.isFinite(Number(p.gps_lat))&&Number.isFinite(Number(p.gps_lng)));
-  for(const plot of plots){try{const forecast=await fetchPlotForecast(plot),alerts=assessPlotWeather(plot,forecast);checked++;for(const alert of alerts){const doc=ref.doc(alert.id),existing=await doc.get();if(!existing.exists){await doc.set(alert);created++;if('Notification'in window&&Notification.permission==='granted'){try{new Notification(alert.title,{body:alert.detail,tag:alert.id});}catch{}}}}}catch(e){errors++;console.warn('Weather check failed for plot',plot.id,e);}}
+  for(const plot of plots){try{const forecast=await fetchPlotForecast(plot),alerts=assessPlotWeather(plot,forecast);checked++;for(const alert of alerts){if(known.has(alert.id))continue;const doc=ref.doc(alert.id),existing=await doc.get();if(!existing.exists){await doc.set(alert);created++;if('Notification'in window&&Notification.permission==='granted'){try{new Notification(alert.title,{body:alert.detail,tag:alert.id});}catch{}}}known.add(alert.id);}}catch(e){errors++;console.warn('Weather check failed for plot',plot.id,e);}}
+  try{localStorage.setItem(scanKey,String(Date.now()));localStorage.setItem(scanKey+'_ids',JSON.stringify([...known].slice(-500)));}catch(e){}
   if(!options.silent&&active==='weather_alerts')weatherAlertsView();
   if(errors&& !options.silent)alert(`تم فحص ${checked} قطعة، وتعذر فحص ${errors} قطعة. تحقق من GPS والاتصال بالإنترنت.`);
   return {created,checked,errors};
