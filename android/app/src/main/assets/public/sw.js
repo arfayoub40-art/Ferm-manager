@@ -1,4 +1,4 @@
-const CACHE = 'farm-manager-v48';
+const CACHE = 'farm-manager-v49';
 const CORE = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json'];
 
 self.addEventListener('install', event => {
