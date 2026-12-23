@@ -808,6 +808,7 @@ function showRescueBar(){
 function farmToast(text,ok){document.getElementById('farmToast')?.remove();const t=document.createElement('div');t.id='farmToast';t.className='farm-toast'+(ok?'':' warn');t.setAttribute('role','status');t.textContent=text;document.body.appendChild(t);setTimeout(()=>t.remove(),3500);}
 // تحديث وارد من جهاز آخر: نعيد الرسم دون أن يضيع موضع المستخدم أو ما يبحث عنه.
 function farmRemoteRender(){
+ if(active==='admin_forms'&&document.getElementById('adminFormFields')){window.__fmAdminRefresh?.();return;}
  const y=window.scrollY,el=document.activeElement,keep=el&&el.id&&el.closest('#view')?{id:el.id,value:el.value,pos:el.selectionStart}:null;
  const typed=[...document.querySelectorAll('#view input[id*="earch"],#view input[id*="uery"]')].filter(i=>i.value).map(i=>[i.id,i.value]);
  render();
@@ -1010,6 +1011,7 @@ function render(){if(!canSee(active)||(active==='team_users'&&currentRole!=='adm
 function adminFormsView(){
  const templates={
   pv_wheat:{title:'محضر استعمال الأسمدة – القمح الصلب',subject:'PV de Constatation d’Utilisation des Engrais',fields:[]},
+  pv_maize:{title:'محضر استعمال الأسمدة – الذرة',subject:'PV de Constatation d’Utilisation des Engrais – Maïs',fields:[]},
   wheat_needs:{title:'بطاقة احتياجات الأسمدة لمحصول القمح الصلب',subject:'BESOINS EN ENGRAIS POUR CULTURE SOUS BLE DUR',fields:[]},
   fertilizer:{title:'طلب إبرام اتفاقية تموين بالأسمدة',subject:'طلب إبرام اتفاقية تموين بالأسمدة',intro:'يشرفنا أن نتقدم إلى سيادتكم بهذا الطلب قصد إبرام اتفاقية لتموين المستثمرة الفلاحية بالأسمدة الضرورية لإنجاز البرنامج الزراعي للموسم المحدد أدناه.',fields:[['to','إلى السيد/السيدة','text'],['organization','الهيئة أو المؤسسة','text'],['company','اسم الشركة / المستثمرة','text'],['manager','اسم المسؤول','text'],['farmer','اسم الفلاح أو المستفيد','text'],['address','العنوان / البلدية','text'],['season','الموسم الفلاحي','text'],['area','المساحة المعنية (هكتار)','number'],['crop','المحصول','text'],['products','الأسمدة والكميات المطلوبة','textarea'],['purpose','الغرض ومبررات الطلب','textarea'],['date','تاريخ الطلب','date']]},
   seeds:{title:'طلب اتفاقية تموين بالبذور',subject:'طلب إبرام اتفاقية تموين بالبذور',intro:'يشرفنا طلب إبرام اتفاقية لتوفير البذور المعتمدة اللازمة لبرنامج الزراعة بالمستثمرة، وفق الأصناف والكميات المبينة أدناه.',fields:[['to','إلى السيد/السيدة','text'],['organization','الهيئة أو المؤسسة','text'],['company','اسم الشركة / المستثمرة','text'],['manager','اسم المسؤول','text'],['farmer','اسم الفلاح أو المستفيد','text'],['season','الموسم الفلاحي','text'],['crop','المحصول والصنف','text'],['area','المساحة (هكتار)','number'],['seed','نوع / صنف البذور والجيل','text'],['quantity','الكمية المطلوبة والوحدة','text'],['purpose','ملاحظات ومبررات الطلب','textarea'],['date','تاريخ الطلب','date']]},
@@ -1018,55 +1020,113 @@ function adminFormsView(){
   letter:{title:'مراسلة إدارية عامة',subject:'مراسلة إدارية',intro:'يشرفنا أن نتقدم إلى سيادتكم بهذه المراسلة قصد عرض الموضوع المذكور وطلب اتخاذ الإجراءات المناسبة بشأنه.',fields:[['to','إلى السيد/السيدة','text'],['organization','الهيئة أو المؤسسة','text'],['company','اسم الشركة / المستثمرة','text'],['manager','اسم المرسل / المسؤول','text'],['subject','موضوع المراسلة','text'],['body','نص المراسلة','textarea'],['date','تاريخ المراسلة','date']]}
  };
  const pvRows=[Array(8).fill('')];
+ const PV_CROPS={pv_wheat:{stages:['Semis','Tallage','Épi 1 Cm','Floraison','MATURATION'],season:'2025/2026',area:'A.F : 12 Ha',heading:''},
+  pv_maize:{stages:['Semis','4–6 Feuilles','8–10 Feuilles','Floraison','MATURATION'],season:'2026',area:'Maïs : ... Ha',heading:'Culture du Maïs'}};
  const loadStaff=()=>{try{return JSON.parse(localStorage.getItem('farm_pv_wheat_staff')||'{}')}catch{return {}}};
  const staff=Object.assign({s1:'ABDELHAKEM ABDELAHADI',s2:'BEN ZARGA ELZOHRA ET',s3:'SABTI KHADIJA',director:''},loadStaff());
  const options=Object.entries(templates).map(([k,v])=>`<option value="${k}">${esc(v.title)}</option>`).join('');
  $('view').innerHTML=`<div class="panel"><h2>📝 النماذج الإدارية والمهنية</h2><p class="hint">تعبئة يدوية للنماذج. نموذج محضر استعمال الأسمدة للقمح الصلب يحافظ على القالب الفرنسي الأصلي ويطبع على A4.</p><div class="form"><div class="field"><label for="adminTemplate">نوع النموذج</label><select id="adminTemplate">${options}</select></div></div><div id="adminFormFields"></div><div class="toolbar"><button type="button" class="btn" id="adminPreviewPrint">PDF / معاينة وطباعة A4</button><button type="button" class="btn light" id="adminExportWord">تصدير Word</button><button type="button" class="btn light" id="adminExportExcel">تصدير Excel</button><button type="button" class="btn" id="pvArchiveSave">حفظ في أرشيف النماذج</button><button type="button" class="btn light" id="adminClear">مسح الحقول</button></div><div class="panel" id="pvArchivePanel"><h3>أرشيف النماذج المحفوظة</h3><div id="pvArchiveList" class="hint">لا توجد نماذج محفوظة بعد.</div></div><p class="hint" id="adminFormHint">يمكن اختيار «حفظ بصيغة PDF» من نافذة الطباعة.</p></div>`;
  const drawPV=()=>{
+  const pvType=$('adminTemplate').value,crop=PV_CROPS[pvType];pvRows.splice(0,pvRows.length,Array(8).fill(''));
   const staffNow=loadStaff();Object.assign(staff,staffNow);
   $('adminFormFields').innerHTML=`<div class="panel"><h3>بيانات المحضر – تعبئة يدوية</h3><div class="form">
-   <div class="field"><label>Campagne agricole</label><input id="pv_season" value="2025/2026"></div>
+   <div class="field"><label>Campagne agricole</label><input id="pv_season" value="${crop.season}"></div>
    <div class="field"><label>En date du</label><input id="pv_date" type="date"></div>
    <div class="field"><label>Producteur M:</label><input id="pv_farmer" placeholder="اسم المنتج الفلاحي"></div>
    
    <div class="field" style="grid-column:1/-1"><label>Observations Techniques</label><textarea id="pv_observations" rows="2">La dose d’engrais conforme aux normes techniques préconisées</textarea></div>
    <div class="field"><label>Avis pour paiement</label><input id="pv_payment" value="Favorable"></div>
   </div></div>
-  <div class="panel"><h3>جدول الأسمدة – أضف المنتجات واحداً تلو الآخر</h3><div class="tablewrap"><table class="pv-edit-table"><thead><tr><th rowspan="2">Type d’Engrais</th><th rowspan="2">Quantité autorisée selon les normes</th><th colspan="6">Quantités Utilisés</th></tr><tr><th>Semis</th><th>Tallage</th><th>Épi 1 Cm</th><th>Floraison</th><th>MATURATION</th><th>Total</th></tr></thead><tbody id="pvProductsBody">${pvRows.map((r,i)=>`<tr data-pv-row-index="${i}">${r.map((cell,j)=>`<td><input dir="ltr" style="direction:ltr;text-align:center;width:100%;min-width:0" data-pv-row="${i}" data-pv-col="${j}" value="${esc(cell)}"></td>`).join('')}${i===0?`<td rowspan="1" id="pvAreaCell"><input dir="ltr" style="direction:ltr;text-align:center;width:100%;min-width:0" id="pv_area_table" value="A.F : 12 Ha" aria-label="Superficie et Culture"></td>`:''}</tr>`).join('')}</tbody></table></div><p class="hint">يظهر سطر جديد تلقائياً عند بدء إدخال منتج في السطر الأخير. اترك السطر الأخير فارغاً إذا انتهيت.</p></div>
+  <div class="panel"><h3>جدول الأسمدة – أضف المنتجات واحداً تلو الآخر</h3><div class="tablewrap"><table class="pv-edit-table"><thead><tr><th rowspan="2">Type d’Engrais</th><th rowspan="2">Quantité autorisée selon les normes</th><th colspan="6">Quantités Utilisés</th></tr><tr>${crop.stages.map(n=>`<th>${n}</th>`).join('')}<th>Total</th></tr></thead><tbody id="pvProductsBody"></tbody></table></div><p class="hint">اختر السماد من القائمة فتظهر الكمية المسموحة تلقائياً، ويُحسب Total من مراحل النمو. يظهر سطر جديد تلقائياً.</p></div>
+   <div class="panel"><h3>🧪 قائمة الأسمدة المسجلة</h3><div id="fertList" class="hint"></div></div>
   <div class="panel"><h3>أسماء أعوان المتابعة والتأشيرة – محفوظة وقابلة للتعديل</h3><p class="hint">تُحفظ الأسماء على هذا الجهاز وتظهر في سطور Charge de suivi وفي أماكن التوقيع أسفل المحضر.</p><div class="form"><div class="field"><label>Agent de suivi 1</label><input id="pv_staff_s1" value="${esc(staff.s1)}"></div><div class="field"><label>Agent de suivi 2</label><input id="pv_staff_s2" value="${esc(staff.s2)}"></div><div class="field"><label>Agent de suivi 3</label><input id="pv_staff_s3" value="${esc(staff.s3)}"></div><div class="field"><label>Directeur des Services Agricoles</label><input id="pv_staff_director" value="${esc(staff.director)}" placeholder="اسم المدير (اختياري)"></div></div><button type="button" class="btn light" id="pvSaveStaff">حفظ الأسماء</button><span class="hint" id="pvStaffMsg"></span></div>`;
   $('pvSaveStaff').onclick=()=>{const v={s1:$('pv_staff_s1').value.trim(),s2:$('pv_staff_s2').value.trim(),s3:$('pv_staff_s3').value.trim(),director:$('pv_staff_director').value.trim()};localStorage.setItem('farm_pv_wheat_staff',JSON.stringify(v));Object.assign(staff,v);$('pvStaffMsg').textContent='تم حفظ الأسماء على هذا الجهاز.';};
-  const body=$('pvProductsBody');
+     // ===== أنواع الأسمدة: تُسجَّل مرة واحدة مع الكمية المسموحة، وتُزامن مع أرشيف النماذج =====
+   const fertKey=()=>'farm_fert_types_'+(companyUid||'local')+(pvType==='pv_maize'?'_maize':'');
+  const cropName=pvType==='pv_maize'?'maize':'wheat';
+  const sameCrop=x=>x.type==='fert_type'&&(x.crop||'wheat')===cropName;
+   const fertTypes=()=>{let list=get('admin_forms').filter(sameCrop);
+    try{if(list.length)localStorage.setItem(fertKey(),JSON.stringify(list));else list=JSON.parse(localStorage.getItem(fertKey())||'[]');}catch(e){}
+    return list.slice().sort((a,b)=>String(a.name).localeCompare(String(b.name)));};
+   const findFert=name=>fertTypes().find(f=>String(f.name).trim().toLowerCase()===String(name||'').trim().toLowerCase());
+   const writeFerts=async(list)=>{const ok=await put('admin_forms',[...list,...get('admin_forms').filter(x=>!sameCrop(x))]);try{localStorage.setItem(fertKey(),JSON.stringify(list));}catch(e){}return ok;};
+   const typeOptions=value=>{const names=fertTypes().map(f=>f.name);if(value&&!names.includes(value))names.push(value);
+    return '<option value="">— اختر السماد —</option>'+names.map(n=>`<option value="${esc(n)}"${n===value?' selected':''}>${esc(n)}</option>`).join('')+'<option value="__new__">＋ سماد جديد…</option>';};
+   const quantity=v=>{const m=String(v||'').trim().replace(',','.').match(/^(\d+(?:\.\d+)?)\s*(.*)$/);return m?{n:Number(m[1]),unit:m[2].trim()}:null;};
+   const rowTotal=r=>{const q=r.slice(2,7).map(quantity).filter(Boolean);if(!q.length)return '';const unit=q.every(x=>x.unit===q[0].unit)?q[0].unit:'';return String(Math.round(q.reduce((n,x)=>n+x.n,0)*1000)/1000)+(unit?' '+unit:'');};
+   const cellStyle='direction:ltr;text-align:center;width:100%;min-width:0';
+   const rowHtml=(r,i,areaCell)=>{const hasStages=r.slice(2,7).some(v=>String(v).trim());
+    const cells=Array.from({length:8},(_,j)=>{const at=`data-pv-row="${i}" data-pv-col="${j}"`,v=r[j]||'';
+     if(j===0)return `<td><select ${at} data-prev="${esc(v)}" style="min-width:150px" aria-label="Type d’Engrais">${typeOptions(v)}</select></td>`;
+     if(j===1)return `<td><input ${at} dir="ltr" readonly style="${cellStyle}" value="${esc(v||findFert(r[0])?.norm||'')}" title="تُملأ تلقائياً حسب نوع السماد"></td>`;
+     if(j===7)return `<td><input ${at} dir="ltr" readonly style="${cellStyle};font-weight:700" value="${esc(hasStages?rowTotal(r):v)}" title="مجموع مراحل النمو"></td>`;
+     return `<td><input ${at} dir="ltr" inputmode="decimal" style="${cellStyle};min-width:64px" value="${esc(v)}"></td>`;}).join('');
+    return `<tr data-pv-row-index="${i}">${cells}${areaCell}</tr>`;};
+   const areaCellHtml=(n,v)=>`<td rowspan="${n}" id="pvAreaCell"><input dir="ltr" style="${cellStyle}" id="pv_area_table" value="${esc(v)}" aria-label="Superficie et Culture"></td>`;
+   const body=$('pvProductsBody');
   const renderRows=(rows)=>{
    const clean=(rows&&rows.length?rows:[Array(8).fill('')]).map(r=>Array.from({length:8},(_,j)=>r[j]||''));
    if(clean.every(r=>r.every(v=>!String(v).trim()))) clean.splice(1);
    if(clean[clean.length-1].some(v=>String(v).trim())) clean.push(Array(8).fill(''));
-   body.innerHTML=clean.map((r,i)=>`<tr data-pv-row-index="${i}">${r.map((cell,j)=>`<td><input dir="ltr" style="direction:ltr;text-align:center;width:100%;min-width:0" data-pv-row="${i}" data-pv-col="${j}" value="${esc(cell)}"></td>`).join('')}${i===0?`<td rowspan="${clean.length}" id="pvAreaCell"><input dir="ltr" style="direction:ltr;text-align:center;width:100%;min-width:0" id="pv_area_table" value="${esc($('pv_area_table')?.value||'A.F : 12 Ha')}" aria-label="Superficie et Culture"></td>`:''}</tr>`).join('');
-   pvRows.splice(0,pvRows.length,...clean);
+       const area=$('pv_area_table')?.value||crop.area;
+    body.innerHTML=clean.map((r,i)=>rowHtml(r,i,i===0?areaCellHtml(clean.length,area):'')).join('');
+pvRows.splice(0,pvRows.length,...clean);
   };
-  body.addEventListener('input',e=>{
-   const inp=e.target.closest('[data-pv-row]');
-   if(!inp)return;
-   const idx=Number(inp.dataset.pvRow);
-   const last=body.querySelectorAll('tr').length-1;
-   if(idx===last && inp.value.trim()){
-    const current=Array.from(body.querySelectorAll('tr')).map(tr=>Array.from({length:8},(_,j)=>tr.querySelector(`[data-pv-col="${j}"]`)?.value||''));
-    current.push(Array(8).fill(''));
-    const area=$('pv_area_table')?.value||'';
-    renderRows(current);
-    if($('pv_area_table'))$('pv_area_table').value=area;
-   }
-  });
-  $('pvArchiveSave').onclick=async()=>{
+     const readRow=tr=>Array.from({length:8},(_,j)=>tr.querySelector(`[data-pv-col="${j}"]`)?.value||'');
+   const addBlankRow=()=>{const n=body.children.length,blank=Array(8).fill('');pvRows.push(blank);body.insertAdjacentHTML('beforeend',rowHtml(blank,n,''));const area=$('pvAreaCell');if(area)area.rowSpan=n+1;};
+   const afterEdit=tr=>{if(tr===body.lastElementChild&&readRow(tr).some(v=>v.trim()))addBlankRow();};
+   const pickType=(select,name)=>{select.innerHTML=typeOptions(name);select.value=name;select.dataset.prev=name;const tr=select.closest('tr');tr.querySelector('[data-pv-col="1"]').value=findFert(name)?.norm||'';afterEdit(tr);};
+   const refreshFerts=()=>{if(!body.isConnected)return;body.querySelectorAll('select[data-pv-col="0"]').forEach(sel=>{const v=sel.value;sel.innerHTML=typeOptions(v);sel.value=v;});drawFertList();};
+   const newFertDialog=select=>{
+    const box=document.createElement('div');box.className='fm-share';
+    box.innerHTML=`<div role="dialog" aria-modal="true"><b>سماد جديد</b><div class="field"><label>Type d’Engrais</label><input id="fertName" dir="ltr" placeholder="MAP, UREE 46%..."></div><div class="field"><label>Quantité autorisée selon les normes</label><input id="fertNorm" dir="ltr" placeholder="3 QX/Ha"></div><p id="fertErr"></p><button type="button" class="btn" data-save>حفظ السماد</button><button type="button" class="btn light" data-cancel>إلغاء</button></div>`;
+    document.body.appendChild(box);box.querySelector('#fertName').focus();
+    box.onclick=async e=>{
+     if(e.target===box||e.target.closest('[data-cancel]')){box.remove();return;}
+     if(!e.target.closest('[data-save]'))return;
+     const name=box.querySelector('#fertName').value.trim(),norm=box.querySelector('#fertNorm').value.trim();
+     if(!name||!norm){box.querySelector('#fertErr').textContent='اكتب اسم السماد والكمية المسموحة.';return;}
+     if(findFert(name)){box.remove();pickType(select,findFert(name).name);farmToast('هذا السماد مسجل من قبل.',false);return;}
+     box.remove();
+     const saving=writeFerts([...fertTypes(),{id:'fert_'+id(),type:'fert_type',crop:cropName,name,norm,createdAt:new Date().toISOString()}]);
+     pickType(select,name);const ok=await saving;refreshFerts();farmToast(ok?'تم حفظ السماد':'حُفظ السماد على الجهاز، ولم يصل إلى الخادم بعد',!!ok);
+    };
+   };
+   const drawFertList=()=>{const el=$('fertList');if(!el)return;const list=fertTypes();
+    el.innerHTML=list.length?list.map(f=>`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0"><span dir="ltr"><strong>${esc(f.name)}</strong> — ${esc(f.norm)}</span><span><button type="button" class="btn light" data-fert-edit="${esc(f.id)}">تعديل الكمية</button> <button type="button" class="btn red" data-fert-del="${esc(f.id)}">حذف</button></span></div>`).join(''):'لم يُسجَّل أي سماد بعد. اختر «＋ سماد جديد» من الجدول.';};
+   $('fertList').onclick=async e=>{
+    const edit=e.target.closest('[data-fert-edit]'),del=e.target.closest('[data-fert-del]');if(!edit&&!del)return;
+    const fid=(edit||del).dataset[edit?'fertEdit':'fertDel'],item=fertTypes().find(f=>f.id===fid);if(!item)return;
+    let list;
+    if(del){if(!confirm('حذف السماد «'+item.name+'» من القائمة؟'))return;list=fertTypes().filter(f=>f.id!==fid);}
+    else{const norm=prompt('الكمية المسموحة لـ '+item.name,item.norm);if(!norm||!norm.trim())return;list=fertTypes().map(f=>f.id===fid?{...f,norm:norm.trim()}:f);
+     body.querySelectorAll('tr').forEach(tr=>{if(tr.querySelector('[data-pv-col="0"]').value===item.name)tr.querySelector('[data-pv-col="1"]').value=norm.trim();});}
+    const ok=await writeFerts(list);refreshFerts();if(!ok)farmToast('لم يصل التغيير إلى الخادم بعد',false);
+   };
+   body.addEventListener('input',e=>{
+    const cell=e.target.closest('[data-pv-row]');if(!cell)return;
+    if(cell.tagName==='SELECT'){
+     if(cell.value==='__new__'){cell.value=cell.dataset.prev||'';newFertDialog(cell);return;}
+     pickType(cell,cell.value);return;
+    }
+    const tr=cell.closest('tr'),col=Number(cell.dataset.pvCol);
+    if(col>=2&&col<=6)tr.querySelector('[data-pv-col="7"]').value=rowTotal(readRow(tr));
+    afterEdit(tr);
+   });
+   window.__fmAdminRefresh=refreshFerts;
+   refreshFerts();
+   if(!body.children.length)body.innerHTML=rowHtml(Array(8).fill(''),0,areaCellHtml(1,$('pv_area_table')?.value||crop.area));
+$('pvArchiveSave').onclick=async()=>{
    const rows=Array.from(body.querySelectorAll('tr')).map(tr=>Array.from({length:8},(_,j)=>tr.querySelector(`[data-pv-col="${j}"]`)?.value||''));
    while(rows.length>1 && rows[rows.length-1].every(v=>!v.trim()))rows.pop();
-   const snap={id:id(),type:'pv_wheat',savedAt:new Date().toLocaleString('fr-DZ'),season:$('pv_season').value,date:$('pv_date').value,farmer:$('pv_farmer').value,observations:$('pv_observations').value,payment:$('pv_payment').value,area:$('pv_area_table').value,rows,staff:{s1:$('pv_staff_s1').value,s2:$('pv_staff_s2').value,s3:$('pv_staff_s3').value,director:$('pv_staff_director').value}};
+   const snap={id:id(),type:pvType,savedAt:new Date().toLocaleString('fr-DZ'),season:$('pv_season').value,date:$('pv_date').value,farmer:$('pv_farmer').value,observations:$('pv_observations').value,payment:$('pv_payment').value,area:$('pv_area_table').value,rows,staff:{s1:$('pv_staff_s1').value,s2:$('pv_staff_s2').value,s3:$('pv_staff_s3').value,director:$('pv_staff_director').value}};
    const arr=[snap,...get('admin_forms').filter(x=>String(x.id)!==String(snap.id))];
    const ok=await put('admin_forms',arr);
    if(ok){localStorage.removeItem('farm_admin_forms_archive');}
    renderArchive();$('adminFormHint').textContent=ok?'تم حفظ النموذج ومزامنته مع قاعدة بيانات الشركة.':'حُفظ النموذج محلياً مؤقتاً، وستتم إعادة مزامنته عند توفر الاتصال أو الصلاحية.';
   };
   const renderArchive=()=>{
-   const arr=get('admin_forms').slice().sort((a,b)=>String(b.savedAt||'').localeCompare(String(a.savedAt||'')));
+   const arr=get('admin_forms').filter(x=>(x.type||'pv_wheat')===pvType).sort((a,b)=>String(b.savedAt||'').localeCompare(String(a.savedAt||'')));
    $('pvArchiveList').innerHTML=arr.length?arr.map(x=>`<div class="archive-row" style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid #ddd;padding:8px 0"><span>${esc(x.farmer||'بدون اسم')} – ${esc(x.season||'')} <small>${esc(x.savedAt||'')}</small></span><span><button type="button" class="btn light" data-pv-load="${x.id}">استرجاع</button> <button type="button" class="btn light" data-pv-word="${x.id}">Word</button> <button type="button" class="btn light" data-pv-excel="${x.id}">Excel</button> <button type="button" class="btn light" data-pv-delete="${x.id}">حذف</button></span></div>`).join(''):'لا توجد نماذج محفوظة بعد.';
   };
   renderArchive();
@@ -1086,11 +1146,11 @@ function adminFormsView(){
    if(word||excel){const x=arr.find(v=>String(v.id)===String((word||excel).dataset[word?'pvWord':'pvExcel']));if(x)exportObjectOffice('نموذج إداري - '+(x.farmer||x.type||''),x,word?'word':'excel');return;}
    if(del){const remaining=arr.filter(x=>String(x.id)!==del.dataset.pvDelete);const ok=await put('admin_forms',remaining);$('adminFormHint').textContent=ok?'تم حذف النموذج من الأرشيف.':'تعذر تأكيد الحذف؛ ستتم إعادة المحاولة عند عودة الاتصال.';renderArchive();return;}
    if(load){const x=arr.find(v=>String(v.id)===load.dataset.pvLoad);if(!x)return;if(x.type==='wheat_needs'){wheatEditId=x.id;wheatLoaded=x;$('adminTemplate').value='wheat_needs';draw();$('wn_last').value=x.lastName||'';$('wn_first').value=x.firstName||'';$('wn_area').value=x.area??30;$('wn_crop').value=x.crop||'BLE DUR';$('adminFormHint').textContent='تم استرجاع بطاقة احتياجات الأسمدة من الأرشيف. يمكنك تعديلها وحفظها أو طباعتها.';return;}
-    $('adminTemplate').value='pv_wheat';draw();$('pv_season').value=x.season||'';$('pv_date').value=x.date||'';$('pv_farmer').value=x.farmer||'';$('pv_observations').value=x.observations||'';$('pv_payment').value=x.payment||'';$('pv_staff_s1').value=x.staff?.s1||'';$('pv_staff_s2').value=x.staff?.s2||'';$('pv_staff_s3').value=x.staff?.s3||'';$('pv_staff_director').value=x.staff?.director||'';
+    $('adminTemplate').value=x.type||'pv_wheat';draw();$('pv_season').value=x.season||'';$('pv_date').value=x.date||'';$('pv_farmer').value=x.farmer||'';$('pv_observations').value=x.observations||'';$('pv_payment').value=x.payment||'';$('pv_staff_s1').value=x.staff?.s1||'';$('pv_staff_s2').value=x.staff?.s2||'';$('pv_staff_s3').value=x.staff?.s3||'';$('pv_staff_director').value=x.staff?.director||'';
     const oldArea=$('pv_area_table');if(oldArea)oldArea.value=x.area||'';
     const rows=(x.rows&&x.rows.length?x.rows:[Array(8).fill('')]).concat([Array(8).fill('')]);pvRows.splice(0,pvRows.length,...rows);
-    body.innerHTML=rows.map((r,i)=>`<tr data-pv-row-index="${i}">${Array.from({length:8},(_,j)=>`<td><input dir="ltr" style="direction:ltr;text-align:center;width:100%;min-width:0" data-pv-row="${i}" data-pv-col="${j}" value="${esc(r[j]||'')}"></td>`).join('')}${i===0?`<td rowspan="${rows.length}" id="pvAreaCell"><input dir="ltr" style="direction:ltr;text-align:center;width:100%;min-width:0" id="pv_area_table" value="${esc(x.area||'')}" aria-label="Superficie et Culture"></td>`:''}</tr>`).join('');
-    $('adminFormHint').textContent='تم استرجاع النموذج من الأرشيف. يمكنك تعديله ثم طباعته.';
+         $('pvProductsBody').innerHTML=rows.map((r,i)=>rowHtml(Array.from({length:8},(_,j)=>r[j]||''),i,i===0?areaCellHtml(rows.length,x.area||''):'')).join('');
+$('adminFormHint').textContent='تم استرجاع النموذج من الأرشيف. يمكنك تعديله ثم طباعته.';
    }
   };
  };
@@ -1119,18 +1179,18 @@ function adminFormsView(){
   $('pvArchiveSave').onclick=async()=>{const area=Math.max(0,Number($('wn_area').value)||0),savedRows=rows.map((r,i)=>({...r,name:$('wheatNeedsBody').querySelector(`[data-wheat-name="${i}"]`)?.value.trim()||r.name,area,quantity:area*Number(r.dose||0)}));const snap={...(wheatLoaded||{}),id:wheatEditId||wheatLoaded?.id||id(),type:'wheat_needs',savedAt:new Date().toLocaleString('fr-DZ'),season:activeSeasonName||('موسم '+wheatYear()),year:wheatYear(),lastName:$('wn_last').value.trim(),firstName:$('wn_first').value.trim(),farmer:[$('wn_last').value.trim(),$('wn_first').value.trim()].filter(Boolean).join(' '),area,crop:$('wn_crop').value,rows:savedRows};const arr=[snap,...get('admin_forms').filter(x=>String(x.id)!==String(snap.id))];const ok=await put('admin_forms',arr);wheatEditId=snap.id;wheatLoaded=snap;renderWheatArchive();$('adminFormHint').textContent=ok?'تم حفظ بطاقة احتياجات الأسمدة في أرشيف النماذج ومزامنتها.':'حُفظت البطاقة محلياً مؤقتاً، وستتم إعادة مزامنتها عند توفر الاتصال.';};
  };
  const drawGeneric=()=>{const t=templates[$('adminTemplate').value];$('adminFormFields').innerHTML=`<div class="form">${t.fields.map(([k,label,type])=>`<div class="field" style="${type==='textarea'?'grid-column:1/-1':''}"><label for="adm_${k}">${esc(label)}</label>${type==='textarea'?`<textarea id="adm_${k}" rows="3" placeholder="${esc(label)}"></textarea>`:`<input id="adm_${k}" type="${type}" ${k==='date'?'value="'+localToday()+'"':''} placeholder="${esc(label)}">`}</div>`).join('')}</div>`;};
- const draw=()=>{const key=$('adminTemplate').value,isPV=key==='pv_wheat',isWheat=key==='wheat_needs';$('pvArchivePanel').style.display=(isPV||isWheat)?'block':'none';$('pvArchiveSave').style.display=(isPV||isWheat)?'inline-flex':'none';if(isPV)drawPV();else if(isWheat)drawWheat();else drawGeneric();};
+ const draw=()=>{const key=$('adminTemplate').value,isPV=!!PV_CROPS[key],isWheat=key==='wheat_needs';$('pvArchivePanel').style.display=(isPV||isWheat)?'block':'none';$('pvArchiveSave').style.display=(isPV||isWheat)?'inline-flex':'none';if(isPV)drawPV();else if(isWheat)drawWheat();else drawGeneric();};
  $('adminTemplate').onchange=()=>{wheatEditId=null;wheatLoaded=null;draw();};draw();$('adminClear').onclick=()=>{wheatEditId=null;wheatLoaded=null;draw();};
  $('adminPreviewPrint').onclick=()=>{
   const key=$('adminTemplate').value,safe=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let doc='';
-  if(key==='pv_wheat'){
-   const val=id=>(id==='area'?$('pv_area_table'):$('pv_'+id))?.value?.trim()||'';const date=val('date')?new Date(val('date')+'T00:00:00').toLocaleDateString('fr-FR'):'................';
-   const printRows=pvRows.slice();while(printRows.length>1&&printRows[printRows.length-1].every(v=>!String(v).trim()))printRows.pop();const rows=printRows.map((_,i)=>{const cells=Array.from({length:8},(_,j)=>$('adminFormFields').querySelector(`[data-pv-row="${i}"][data-pv-col="${j}"]`)?.value||'');return `<tr>${cells.map((c,j)=>`<td class="c${j}">${safe(c).replace(/\n/g,'<br>')}</td>`).join('')}${i===0?`<td rowspan="${printRows.length}" class="area">${safe(val('area'))}</td>`:''}</tr>`}).join('');
+  if(PV_CROPS[key]){
+   const crop=PV_CROPS[key];const val=id=>(id==='area'?$('pv_area_table'):$('pv_'+id))?.value?.trim()||'';const date=val('date')?new Date(val('date')+'T00:00:00').toLocaleDateString('fr-FR'):'................';
+   const printRows=[...$('pvProductsBody').children].map(tr=>Array.from({length:8},(_,j)=>tr.querySelector(`[data-pv-col="${j}"]`)?.value||''));while(printRows.length>1&&printRows[printRows.length-1].every(v=>!String(v).trim()))printRows.pop();const rows=printRows.map((cells,i)=>`<tr>${cells.map((c,j)=>`<td class="c${j}">${safe(c)}</td>`).join('')}${i===0?`<td rowspan="${printRows.length}" class="area">${safe(val('area'))}</td>`:''}</tr>`).join('');
    const s={s1:$('pv_staff_s1').value.trim(),s2:$('pv_staff_s2').value.trim(),s3:$('pv_staff_s3').value.trim(),director:$('pv_staff_director').value.trim()};
    localStorage.setItem('farm_pv_wheat_staff',JSON.stringify(s));
    doc=`<!doctype html><html lang="fr"><head><meta charset="utf-8"><title></title><style>
-   @page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;color:#222;font-family:"Times New Roman",serif;font-size:11.5pt;line-height:1.12}body{width:100%}.page{width:184mm;min-height:269mm;margin:14mm auto 13mm;position:relative}.republic{text-align:center;font-weight:bold;text-decoration:underline;line-height:1.15;margin:1mm 0 0}.ministry{text-align:center;font-weight:bold;margin:0 0 5mm}.wilaya{font-weight:bold;line-height:1.15;margin:0 0 5mm}.title{text-align:center;font-weight:bold;text-decoration:underline;line-height:1.2;margin:0 0 12mm;font-size:12pt}.season{text-align:center}.date{margin:0 0 2mm}.staffline{height:5.4mm;white-space:nowrap}.dots{display:inline-block;border-bottom:1px dotted #333;min-width:55mm;height:3mm}.role{font-weight:bold}.intro{margin:5mm 0 4mm;text-align:justify;line-height:1.25}.grid{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.8pt;line-height:1.05}.grid th,.grid td{border:1px solid #555;text-align:center;direction:ltr;unicode-bidi:embed;vertical-align:middle;padding:1.3mm .7mm;height:8mm}.grid th{font-weight:bold;overflow-wrap:anywhere}.grid thead tr:nth-child(2) th{white-space:nowrap;font-size:7pt}.grid td:first-child{font-weight:bold}.area{font-weight:bold;white-space:pre-line}.observations{margin:5mm 1mm 0;line-height:1.25}.payment{margin:6mm 1mm 0;line-height:1.3}.signatures{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:32mm 32mm;column-gap:20mm;row-gap:4mm;margin:8mm 7mm 0;text-align:center;font-weight:bold}.sig{display:flex;align-items:flex-start;justify-content:center;padding-top:1mm}.director{text-align:center;line-height:1.2}.director small{font-size:10pt;font-weight:normal}.editable{white-space:pre-wrap}@media print{.page{break-inside:avoid}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><main class="page"><div class="republic">République Algérienne Démocratique et Populaire</div><div class="ministry">Ministère de l’Agriculture et du Développement Rural</div><div class="wilaya">Wilaya d’El-Menia<br>Direction des Services Agricoles</div><div class="title">PV de Constatation d’Utilisation des Engrais<br><span class="season">Campagne agricole : ${safe(val('season'))}</span></div><div class="date">En date du <b>${safe(date)}</b> Nous M.</div><div class="staffline"><b>${safe(s.s1)}</b> <span class="dots"></span> <span class="role">Charge de suivi.</span></div><div class="staffline"><b>${safe(s.s2)}</b> <span class="dots"></span> <span class="role">Charge de suivi.</span></div><div class="staffline"><b>${safe(s.s3)}</b> <span class="dots"></span> <span class="role">Charge de suivi.</span></div><p class="intro">Chargé de la suivi d’engrais de l’agriculture de la wilaya d’El-Menia et du suivi des investissements a constaté l’utilisation des engrais chez le producteur&nbsp; M<sup>r</sup> : &nbsp;<b>${safe(val('farmer'))}</b> &nbsp;Livrés par : <b>AGROSUDVERT</b> selon le tableau suivant :</p><table class="grid"><colgroup><col style="width:14%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:8%"><col style="width:17%"></colgroup><thead><tr><th rowspan="2">Type d’Engrais</th><th rowspan="2">Quantité<br>autorisée<br>selon les<br>normes</th><th colspan="6">Quantités Utilisés</th><th rowspan="2">Superficie<br>et Culture</th></tr><tr><th>Semis</th><th>Tallage</th><th>Épi 1 Cm</th><th>Floraison</th><th>MATURATION</th><th>Total</th></tr></thead><tbody>${rows}</tbody></table><div class="observations">Observations Techniques : <b>${safe(val('observations'))}</b></div><div class="payment">Avis pour paiement : <b>${safe(val('payment'))}</b></div><div class="signatures"><div class="sig">${safe(s.s1)}</div><div class="sig">${safe(s.s2)}</div><div class="sig">${safe(s.s3)}</div><div class="sig director">Visa du Directeur des Services<br>Agricoles<br><small>${safe(s.director)}</small></div></div></main><script>window.onload=()=>setTimeout(()=>window.print(),350)<\/script></body></html>`;
+   @page{size:A4 portrait;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0;color:#222;font-family:"Times New Roman",serif;font-size:11.5pt;line-height:1.12}body{width:100%}.page{width:184mm;margin:10mm auto 0;position:relative;display:flow-root}.republic{text-align:center;font-weight:bold;text-decoration:underline;line-height:1.15;margin:1mm 0 0}.ministry{text-align:center;font-weight:bold;margin:0 0 5mm}.wilaya{font-weight:bold;line-height:1.15;margin:0 0 5mm}.title{text-align:center;font-weight:bold;text-decoration:underline;line-height:1.2;margin:0 0 12mm;font-size:12pt}.season{text-align:center}.date{margin:0 0 2mm}.staffline{height:5.4mm;white-space:nowrap}.dots{display:inline-block;border-bottom:1px dotted #333;min-width:55mm;height:3mm}.role{font-weight:bold}.intro{margin:5mm 0 4mm;text-align:justify;line-height:1.25}.grid{width:100%;border-collapse:collapse;table-layout:fixed;font-size:8.8pt;line-height:1.05}.grid th,.grid td{border:1px solid #555;text-align:center;direction:ltr;unicode-bidi:embed;vertical-align:middle;padding:1.3mm .7mm;height:8mm}.grid th{font-weight:bold;overflow-wrap:anywhere}.grid thead tr:nth-child(2) th{font-size:6.4pt;padding-left:0;padding-right:0}.grid td:first-child{font-weight:bold}.area{font-weight:bold;white-space:pre-line}.observations{margin:5mm 1mm 0;line-height:1.25}.payment{margin:6mm 1mm 0;line-height:1.3}.signatures{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:32mm 32mm;column-gap:20mm;row-gap:4mm;margin:8mm 7mm 0;text-align:center;font-weight:bold}.sig{display:flex;align-items:flex-start;justify-content:center;padding-top:1mm}.director{text-align:center;line-height:1.2}.director small{font-size:10pt;font-weight:normal}.editable{white-space:pre-wrap}@media print{.page{break-inside:avoid}body{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><main class="page"><div class="republic">République Algérienne Démocratique et Populaire</div><div class="ministry">Ministère de l’Agriculture et du Développement Rural</div><div class="wilaya">Wilaya d’El-Menia<br>Direction des Services Agricoles</div><div class="title">PV de Constatation d’Utilisation des Engrais<br>${crop.heading?crop.heading+'<br>':''}<span class="season">Campagne agricole : ${safe(val('season'))}</span></div><div class="date">En date du <b>${safe(date)}</b> Nous M.</div><div class="staffline"><b>${safe(s.s1)}</b> <span class="dots"></span> <span class="role">Charge de suivi.</span></div><div class="staffline"><b>${safe(s.s2)}</b> <span class="dots"></span> <span class="role">Charge de suivi.</span></div><div class="staffline"><b>${safe(s.s3)}</b> <span class="dots"></span> <span class="role">Charge de suivi.</span></div><p class="intro">Chargé de la suivi d’engrais de l’agriculture de la wilaya d’El-Menia et du suivi des investissements a constaté l’utilisation des engrais chez le producteur&nbsp; M<sup>r</sup> : &nbsp;<b>${safe(val('farmer'))}</b> &nbsp;Livrés par : <b>AGROSUDVERT</b> selon le tableau suivant :</p><table class="grid"><colgroup><col style="width:14%"><col style="width:11%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:10%"><col style="width:8%"><col style="width:17%"></colgroup><thead><tr><th rowspan="2">Type d’Engrais</th><th rowspan="2">Quantité<br>autorisée<br>selon les<br>normes</th><th colspan="6">Quantités Utilisés</th><th rowspan="2">Superficie<br>et Culture</th></tr><tr>${crop.stages.map(n=>`<th>${n}</th>`).join('')}<th>Total</th></tr></thead><tbody>${rows}</tbody></table><div class="observations">Observations Techniques : <b>${safe(val('observations'))}</b></div><div class="payment">Avis pour paiement : <b>${safe(val('payment'))}</b></div><div class="signatures"><div class="sig">${safe(s.s1)}</div><div class="sig">${safe(s.s2)}</div><div class="sig">${safe(s.s3)}</div><div class="sig director">Visa du Directeur des Services<br>Agricoles<br><small>${safe(s.director)}</small></div></div></main><script>window.onload=()=>setTimeout(()=>{const p=document.querySelector('.page'),max=274*96/25.4,h=p.getBoundingClientRect().height;if(h>max)p.style.zoom=Math.floor(max/h*1000)/1000;window.print();},350)<\/script></body></html>`;
   }else if(key==='wheat_needs'){
    const area=Math.max(0,Number($('wn_area').value)||0),last=$('wn_last').value.trim(),first=$('wn_first').value.trim(),crop=$('wn_crop').value,year=wheatYear();
    const rows=Array.from($('wheatNeedsBody').querySelectorAll('tr')).map((tr,i)=>{const name=tr.querySelector('[data-wheat-name]')?.value||'';const r=(wheatLoaded?.rows?.[i]||wheatDefaults[i]||{});return {...r,name,area,quantity:area*Number(r.dose||0)}});
@@ -1969,6 +2029,41 @@ function farmerCardView(recordId){
  (async()=>{try{let alerts=[];if(weatherAlertRef()){const snap=await weatherAlertRef().orderBy('createdAt','desc').limit(150).get();const plotIds=new Set(plots.map(x=>String(x.id)));alerts=snap.docs.map(d=>d.data()||{}).filter(a=>farmerKey(a.farmer)===farmerKey(f.name)||plotIds.has(String(a.plotId)));}if(alerts.length){farmerWeatherAlerts.innerHTML=alerts.map(a=>`<div class="card" style="margin:7px 0"><strong>${esc(a.title||'تنبيه جوي')}</strong><p>${esc(a.detail||'')}</p><small class="hint">القطعة: ${esc(a.plotName||'—')} | التاريخ: ${esc(a.when||'—')}</small></div>`).join('');farmerWeatherMessage.value=`السلام عليكم ${f.name||'أخي الفلاح'}،\nتنبيه جوي بخصوص محاصيلكم:\n\n${alerts.map(a=>'• '+(a.title||'تنبيه')+'\n'+(a.detail||'')+'\n').join('\n')}\nيرجى أخذ الاحتياطات اللازمة ومتابعة حالة القطعة.\nمصلحة المتابعة الفلاحية`;}else{farmerWeatherAlerts.textContent='لا توجد تنبيهات جوية محفوظة حالياً لقطع هذا الفلاح. يمكنك كتابة رسالة يدوية في الخانة أدناه عند الحاجة.';farmerWeatherMessage.value=`السلام عليكم ${f.name||'أخي الفلاح'}،\nهذه رسالة متابعة فلاحية. يرجى متابعة النشرة الجوية المحلية وحالة المحصول، وسنوافيكم بالتوصيات المناسبة عند توفر تنبيه مؤكد.\nمصلحة المتابعة الفلاحية`;}}catch(e){console.warn('Farmer weather alerts unavailable',e);farmerWeatherAlerts.textContent='تعذر تحميل سجل التنبيهات الجوية. يمكنك مع ذلك كتابة رسالة يدوية وإرسالها.';}})();
  const farmerRows=[['البيان','المعلومات'],['اسم الفلاح',f.name],['الرمز',f.code],['الهاتف',f.phone],['البلدية',f.commune],['المنطقة',f.region],['المساحة',f.area],['المساحة من القطع',area],['عدد القطع',plots.length],['عدد الطلبيات',orders.length],['عدد التوزيعات',dists.length],['عدد الزيارات',visits.length],['ملاحظات',f.notes]];$('farmerCardExcel').onclick=()=>exportSummaryExcel('بطاقة الفلاح - '+(f.code||f.name),['البيان','المعلومات'],farmerRows.slice(1),'بطاقة-الفلاح-'+(f.code||''));$('farmerCardWord').onclick=()=>exportReportWord('بطاقة الفلاح - '+(f.code||f.name),farmerRows); 
 }
+// ===== تقارير مستقلة: كل سجل يُطبع أو يُشارك أو يُصدّر وحده =====
+function fmStatusClass(v){return v==='متبقي'?'fm-st fm-st-due':v==='مكتمل'?'fm-st fm-st-ok':'';}
+function fmCell(v,word){const c=fmStatusClass(v),t=esc(v===''||v===null||v===undefined?'—':v);if(!c)return t;return `<span class="${c}"${word?` style="color:${v==='متبقي'?'#b3261e':'#157347'};font-weight:bold"`:''}>${t}</span>`;}
+function fmReportTable(r,word){return `<table><thead><tr>${r.headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${r.rows.map(row=>`<tr>${row.map(v=>`<td>${fmCell(v,word)}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${r.headers.length}">لا توجد بيانات</td></tr>`}</tbody></table>`;}
+function fmReportBody(r,word){return `<h1>${esc(r.title)}</h1><p class="fm-rsub">${esc(r.subject)} — تاريخ التقرير: ${new Date().toLocaleDateString('ar-DZ')}</p>${r.image?`<img src="${esc(r.image)}" alt="" width="180">`:''}${fmReportTable(r,word)}`;}
+function fmPrintReport(r){
+ const clear=()=>{document.getElementById('fmPrintArea')?.remove();document.getElementById('fmPrintPage')?.remove();document.body.classList.remove('fm-printing');};
+ clear();
+ const area=document.createElement('div');area.id='fmPrintArea';area.dir='rtl';area.innerHTML=fmReportBody(r);
+ const page=document.createElement('style');page.id='fmPrintPage';page.textContent='@page{size:A4 portrait;margin:12mm}';
+ document.head.appendChild(page);document.body.appendChild(area);document.body.classList.add('fm-printing');
+ // نُبقي صفحة الطباعة إلى أول تفاعل لاحق: بعض الهواتف ترسمها بعد رجوع print().
+ setTimeout(()=>document.addEventListener('pointerdown',clear,{once:true,capture:true}),500);
+ const img=area.querySelector('img');(img?img.decode().catch(()=>{}):Promise.resolve()).then(()=>window.print());
+}
+function fmOfficeFile(r,format){
+ const html='<!doctype html><html lang="ar" dir="rtl"><head><meta charset="UTF-8"><style>@page Section1{size:595.3pt 841.9pt;margin:34pt}div.Section1{page:Section1}body{font-family:Tahoma,Arial}h1{font-size:16pt;text-align:center;color:#0f4a31}p{text-align:center;color:#555}table{border-collapse:collapse;width:100%}th,td{border:1px solid #777;padding:5pt;font-size:10.5pt;text-align:right}th{background:#dcefe2}</style></head><body><div class="Section1">'+fmReportBody(r,true)+'</div></body></html>';
+ const word=format==='word',name=(r.title+' - '+r.subject).replace(/[\\/:*?"<>|]/g,'-').slice(0,120)+(word?'.doc':'.xls');
+ return new File(['\ufeff',html],name,{type:word?'application/msword':'application/vnd.ms-excel'});
+}
+function fmSaveFile(file){const url=URL.createObjectURL(file),a=document.createElement('a');a.href=url;a.download=file.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);}
+function fmShareReport(r){
+ document.getElementById('fmShare')?.remove();
+ const box=document.createElement('div');box.id='fmShare';box.className='fm-share';
+ box.innerHTML=`<div role="dialog" aria-modal="true" aria-label="مشاركة التقرير"><b>مشاركة: ${esc(r.title)}</b><p>اختر صيغة الملف</p><button type="button" class="btn" data-f="word">📄 Word</button><button type="button" class="btn" data-f="excel">📊 Excel</button><button type="button" class="btn light" data-f="">إلغاء</button></div>`;
+ document.body.appendChild(box);
+ box.onclick=async e=>{
+  const b=e.target.closest('button');if(!b&&e.target!==box)return;box.remove();if(!b||!b.dataset.f)return;
+  const file=fmOfficeFile(r,b.dataset.f);
+  try{if(navigator.canShare?.({files:[file]})){await navigator.share({files:[file],title:r.title});return;}}catch(err){if(err?.name==='AbortError')return;console.warn('share',err);}
+  fmSaveFile(file);farmToast('المتصفح لا يدعم مشاركة هذا الملف، فتم تنزيله لترسله بنفسك.',false);
+ };
+}
+function fmReportButtons(key){return `<div class="toolbar no-print" data-report="${key}"><button type="button" class="btn report" data-act="print">طباعة / PDF</button><button type="button" class="btn light" data-act="share">مشاركة</button><button type="button" class="btn light" data-act="word">Word</button><button type="button" class="btn light" data-act="excel">Excel</button></div>`;}
+function fmBindReports(reports){$('view').querySelectorAll('[data-report] [data-act]').forEach(b=>b.onclick=()=>{const r=reports[b.closest('[data-report]').dataset.report],act=b.dataset.act;if(act==='print')fmPrintReport(r);else if(act==='share')fmShareReport(r);else fmSaveFile(fmOfficeFile(r,act));});}
 function productCardView(recordId){
  const p=get('products').find(x=>String(x.id)===String(recordId));if(!p){active='products';render();return;}
  const key=x=>productRecordKey(x)===productRecordKey({product:p.name,product_code:p.code}),unit=p.unit||'بدون وحدة';
@@ -1976,14 +2071,21 @@ function productCardView(recordId){
  const sameUnit=x=>normalizedUnit(x)===String(p.unit||'').trim().toLowerCase();const requested=lines.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0),distributed=dists.filter(sameUnit).reduce((n,x)=>n+(Number(x.quantity)||0),0),stock=availableStock(p);
  const table=(headers,rows)=>`<div class="tablewrap"><table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??'—'}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="${headers.length}" class="empty">لا توجد حركات مرتبطة</td></tr>`}</tbody></table></div>`;
  const farmerRemainders=(()=>{if(!canSee('order_lines')||!canSee('distributions'))return [];const groups=new Map();for(const line of lines.filter(sameUnit)){const name=String(line.farmer||'').trim()||'غير محدد';const fk=farmerKey(name);const k=fk+'|'+normalizedUnit(line);if(!groups.has(k))groups.set(k,{farmer:name,requested:0,distributed:0,unit:line.unit||unit});groups.get(k).requested+=Number(line.quantity)||0;}for(const dist of dists.filter(sameUnit)){const name=String(dist.farmer||'').trim()||'غير محدد';const fk=farmerKey(name);const k=fk+'|'+normalizedUnit(dist);if(!groups.has(k))groups.set(k,{farmer:name,requested:0,distributed:0,unit:dist.unit||unit});groups.get(k).distributed+=Number(dist.quantity)||0;}return [...groups.values()].map(x=>({...x,remaining:Math.max(0,x.requested-x.distributed)})).sort((a,b)=>a.farmer.localeCompare(b.farmer,'ar'));})();
- const image=productImagesCache.find(x=>x.productId===p.id);
- $('view').innerHTML=`<div class="panel"><div class="toolbar"><button class="btn light no-print" id="backProductCards">رجوع إلى المنتجات والمخزون</button><button class="btn report no-print" id="productCardPrint">طباعة / PDF</button><button class="btn light no-print" id="productCardShare">مشاركة</button><button class="btn light no-print" id="productCardExcel">Excel</button><button class="btn light no-print" id="productCardWord">Word</button></div><h2>📦 تقرير بطاقة المنتج</h2><div class="cards">${[['المنتج',p.name],['كود المنتج',p.code],['الصنف',p.type],['المصدر',p.source],['المرجع',p.reference],['الوحدة',unit],['السعر المرجعي للوحدة',p.unit_price??'—'],['الكمية المتوفرة',stock],['حد التنبيه',p.alert||0],['المخزون الحالي',stock],['إجمالي المطلوب',requested],['إجمالي الموزع',distributed],['المطلوب غير الموزع',Math.max(0,requested-distributed)]].map(([a,b])=>`<div class="card"><span>${esc(a)}</span><strong>${esc(b??'—')}</strong></div>`).join('')}</div>${image?`<img src="${image.dataUrl}" alt="${esc(p.name)}" style="max-width:180px;max-height:150px;object-fit:contain">`:''}<p class="hint">المخزون الحالي محسوب من المخزون الأولي + الدخول − التوزيعات − التحويلات الخارجة. تأكد من تسجيل التحويلات الواردة ضمن حركة الدخول للمخزن المستقبِل.</p></div>
- ${canSee('order_lines')?`<div class="panel"><h3>🧾 الطلبيات المرتبطة</h3>${table(['رقم الطلب','الفلاح','الكمية المطلوبة','الوحدة'],lines.map(x=>[esc(x.order_number||'—'),esc(x.farmer||'—'),esc(x.quantity??0),esc(x.unit||unit)]))}</div>`:''}
- ${canSee('distributions')?`<div class="panel"><h3>🚚 التوزيعات</h3>${table(['التاريخ','رقم الطلب','الفلاح','الكمية','الوحدة'],dists.map(x=>[esc(x.date||'—'),esc(x.order_number||'—'),esc(x.farmer||'—'),esc(x.quantity??0),esc(x.unit||unit)]))}</div>`:''}
- ${canSee('order_lines')&&canSee('distributions')?`<div class="panel"><h3>📊 متبقي الطلبيات حسب الفلاح</h3><p class="hint">يُحسب المتبقي لكل فلاح من مجموع الكميات المطلوبة لهذا المنتج مطروحاً منها مجموع الكميات الموزعة له، مع مراعاة الوحدة.</p>${table(['الفلاح','إجمالي المطلوب','إجمالي الموزع','المتبقي','الوحدة','الحالة'],farmerRemainders.map(x=>[esc(x.farmer),esc(x.requested),esc(x.distributed),`<strong>${esc(x.remaining)}</strong>`,esc(x.unit),x.remaining>0?'متبقي':'مكتمل']))}</div>`:''}
- ${canSee('entries')?`<div class="panel"><h3>📥 دخول المخزن</h3>${table(['التاريخ','الكمية الداخلة','الوحدة','المرجع'],entries.map(x=>[esc(x.date||'—'),esc(x.quantity??0),esc(x.unit||unit),esc(x.reference||'—')]))}</div>`:''}
- ${canSee('exits')?`<div class="panel"><h3>🔁 التحويلات الخارجة</h3>${table(['التاريخ','المخزن المستقبِل','الكمية الخارجة','الوحدة'],exits.map(x=>[esc(x.date||'—'),esc(x.destination||'—'),esc(x.quantity??0),esc(x.unit||unit)]))}</div>`:''}`;
- $('backProductCards').onclick=()=>{active='products';render()};$('productCardPrint').onclick=()=>window.print();$('productCardShare').onclick=()=>shareFarmCard('بطاقة المنتج - '+(p.name||''),[['الكود',p.code],['الصنف',p.type],['الوحدة',unit],['السعر المرجعي',p.unit_price],['المخزون الحالي',stock],['إجمالي المطلوب',requested],['إجمالي الموزع',distributed],['المتبقي',Math.max(0,requested-distributed)],...farmerRemainders.map(x=>['متبقي '+x.farmer,x.remaining+' '+x.unit])]);const productRows=[['البيان','المعلومات'],['المنتج',p.name],['كود المنتج',p.code],['الصنف',p.type],['المصدر',p.source],['المرجع',p.reference],['الوحدة',unit],['السعر المرجعي',p.unit_price],['الكمية المتوفرة',stock],['حد التنبيه',p.alert],['المخزون الحالي',stock],['إجمالي المطلوب',requested],['إجمالي الموزع',distributed],['المطلوب غير الموزع',Math.max(0,requested-distributed)],['— متبقي الطلبيات حسب الفلاح —',''],...farmerRemainders.map(x=>[x.farmer,`مطلوب: ${x.requested} | موزع: ${x.distributed} | متبقي: ${x.remaining} ${x.unit}`])];$('productCardExcel').onclick=()=>exportSummaryExcel('تقرير بطاقة المنتج - '+(p.code||p.name),['البيان','المعلومات'],productRows.slice(1),'بطاقة-المنتج-'+(p.code||''));$('productCardWord').onclick=()=>exportReportWord('تقرير بطاقة المنتج - '+(p.code||p.name),productRows);
+   const image=productImagesCache.find(x=>x.productId===p.id);
+  const cardPairs=[['المنتج',p.name],['كود المنتج',p.code],['الصنف',p.type],['المصدر',p.source],['المرجع',p.reference],['الوحدة',unit],['السعر المرجعي للوحدة',p.unit_price??'—'],['الكمية المتوفرة',stock],['حد التنبيه',p.alert||0],['المخزون الحالي',stock],['إجمالي المطلوب',requested],['إجمالي الموزع',distributed],['المطلوب غير الموزع',Math.max(0,requested-distributed)]];
+  const subject='المنتج: '+(p.name||'')+(p.code?' ('+p.code+')':'');
+  const make=(title,headers,rows)=>({title,subject,headers,rows});
+  const reports={card:{...make('تقرير بطاقة المنتج',['البيان','المعلومات'],cardPairs),image:image?.dataUrl}};
+  if(canSee('order_lines'))reports.orders=make('الطلبيات المرتبطة',['رقم الطلب','الفلاح','الكمية المطلوبة','الوحدة'],lines.map(x=>[x.order_number||'—',x.farmer||'—',x.quantity??0,x.unit||unit]));
+  if(canSee('distributions'))reports.dists=make('التوزيعات',['التاريخ','رقم الطلب','الفلاح','الكمية','الوحدة'],dists.map(x=>[x.date||'—',x.order_number||'—',x.farmer||'—',x.quantity??0,x.unit||unit]));
+  if(canSee('order_lines')&&canSee('distributions'))reports.remain=make('متبقي الطلبيات حسب الفلاح',['الفلاح','إجمالي المطلوب','إجمالي الموزع','المتبقي','الوحدة','الحالة'],farmerRemainders.map(x=>[x.farmer,x.requested,x.distributed,x.remaining,x.unit,x.remaining>0?'متبقي':'مكتمل']));
+  if(canSee('entries'))reports.entries=make('دخول المخزن',['التاريخ','الكمية الداخلة','الوحدة','المرجع'],entries.map(x=>[x.date||'—',x.quantity??0,x.unit||unit,x.reference||'—']));
+  if(canSee('exits'))reports.exits=make('التحويلات الخارجة',['التاريخ','المخزن المستقبِل','الكمية الخارجة','الوحدة'],exits.map(x=>[x.date||'—',x.destination||'—',x.quantity??0,x.unit||unit]));
+  const section=(key,icon,hint='')=>reports[key]?`<div class="panel"><h3>${icon} ${reports[key].title}</h3>${hint?`<p class="hint">${hint}</p>`:''}${fmReportButtons(key)}<div class="tablewrap">${fmReportTable(reports[key])}</div></div>`:'';
+  $('view').innerHTML=`<div class="panel"><div class="toolbar no-print"><button class="btn light" id="backProductCards">رجوع إلى المنتجات والمخزون</button></div><h2>📦 تقرير بطاقة المنتج</h2>${fmReportButtons('card')}<div class="cards">${cardPairs.map(([a,b])=>`<div class="card"><span>${esc(a)}</span><strong>${esc(b??'—')}</strong></div>`).join('')}</div>${image?`<img src="${image.dataUrl}" alt="${esc(p.name)}" style="max-width:180px;max-height:150px;object-fit:contain">`:''}<p class="hint">المخزون الحالي محسوب من المخزون الأولي + الدخول − التوزيعات − التحويلات الخارجة. تأكد من تسجيل التحويلات الواردة ضمن حركة الدخول للمخزن المستقبِل.</p></div>`
+   +section('orders','🧾')+section('dists','🚚')+section('remain','📊','يُحسب المتبقي لكل فلاح من مجموع الكميات المطلوبة لهذا المنتج مطروحاً منها مجموع الكميات الموزعة له، مع مراعاة الوحدة.')+section('entries','📥')+section('exits','🔁');
+  $('backProductCards').onclick=()=>{active='products';render()};
+  fmBindReports(reports);
 }
 function editor(k){
  if(k==='order_lines'){orderLinesEditor();return;}
@@ -3642,4 +3744,31 @@ html body:is(.user-section-color-blue,.user-section-color-teal,.user-section-col
  header?.insertBefore(b,header.querySelector('.syncbar'));apply();
 })();
 </script>
+<style id="fmReportCss">
+.fm-st{font-weight:700}
+#view .fm-st-due,html[data-theme] #view span.fm-st.fm-st-due{color:#b3261e!important}
+#view .fm-st-ok,html[data-theme] #view span.fm-st.fm-st-ok{color:#157347!important}
+html[data-theme="dark"] #view span.fm-st.fm-st-due{color:#ff8f85!important}
+html[data-theme="dark"] #view span.fm-st.fm-st-ok{color:#6fe0a0!important}
+.fm-share{position:fixed;inset:0;z-index:12500;background:#0007;display:flex;align-items:flex-end;justify-content:center;padding:12px}
+.fm-share>div{width:min(360px,100%);background:#fff;color:#17251d;border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:8px;text-align:center}
+.fm-share p{margin:0;font-size:13px;opacity:.7}
+html[data-theme="dark"] .fm-share>div{background:#18211c;color:#e6eee9}
+@media(min-width:701px){.fm-share{align-items:center}}
+#fmPrintArea{display:none}
+@media print{
+ body.fm-printing>*:not(#fmPrintArea){display:none!important}
+ body.fm-printing{background:#fff!important;color:#000!important;padding:0!important;margin:0!important;zoom:1!important}
+ body.fm-printing #fmPrintArea{display:block!important;font-family:"Segoe UI","Noto Sans Arabic",Tahoma,Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ #fmPrintArea h1{font-size:17pt;text-align:center;margin:0 0 4pt;color:#0f4a31}
+ #fmPrintArea .fm-rsub{text-align:center;font-size:10.5pt;margin:0 0 10pt;color:#333}
+ #fmPrintArea img{display:block;margin:0 auto 10pt;max-height:45mm;object-fit:contain}
+ #fmPrintArea table{width:100%;border-collapse:collapse;font-size:10.5pt}
+ #fmPrintArea thead{display:table-header-group}
+ #fmPrintArea tr{break-inside:avoid;page-break-inside:avoid}
+ #fmPrintArea th,#fmPrintArea td{border:1px solid #666;padding:5pt 6pt;text-align:right;color:#000;overflow-wrap:anywhere}
+ #fmPrintArea th{background:#dcefe2!important}
+ #fmPrintArea .fm-st-due{color:#b3261e!important}#fmPrintArea .fm-st-ok{color:#157347!important}
+}
+</style>
 </body></html>
