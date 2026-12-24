@@ -324,6 +324,20 @@ tbody tr:hover{background:#e4f1e8}
  window.farmStoreReady=open.then(db=>new Promise(ok=>{const t=db.transaction('kv'),c=t.objectStore('kv').openCursor();c.onsuccess=()=>{const x=c.result;if(!x)return;if(!touched.has(x.key))mem.set(x.key,x.value);x.continue();};t.oncomplete=t.onerror=t.onabort=()=>ok();})).catch(e=>console.warn(e));
 })();
 </script>
+<script id="farm-dialogs">
+// Electron has no prompt(), and on Windows inputs can stop accepting typing after alert()/confirm().
+(function(){
+ if(window.farmDesktop&&window.farmDesktop.refocus)for(const n of ['alert','confirm']){const native=window[n].bind(window);window[n]=m=>{const r=native(m);window.farmDesktop.refocus();return r;};}
+ window.askText=(label,value)=>new Promise(done=>{
+  const d=document.createElement('dialog');d.dir='rtl';d.style.cssText='width:min(420px,90vw);border:1px solid #9bb;border-radius:12px;padding:16px';
+  const p=document.createElement('p'),i=document.createElement('input'),ok=document.createElement('button'),no=document.createElement('button');
+  p.textContent=label;i.value=value??'';i.style.cssText='width:100%;margin-bottom:12px';ok.textContent='موافق';ok.className='btn';no.textContent='إلغاء';no.className='btn light';ok.type=no.type='button';
+  const end=v=>{d.close();d.remove();done(v);};
+  ok.onclick=()=>end(i.value);no.onclick=()=>end(null);d.oncancel=e=>{e.preventDefault();end(null);};i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();end(i.value);}};
+  d.append(p,i,ok,' ',no);document.body.append(d);d.showModal();i.focus();i.select();
+ });
+})();
+</script>
 <script src="auth-rbac.js"></script>
 <script src="./app-version.js"></script>
 <script>
@@ -487,7 +501,7 @@ function addSeasonSwitchButton(){
   if(currentRole!=='admin'||companyUid!==activeUser?.uid)return;
   const r=document.createElement('button');r.id='seasonRenameBtn';r.type='button';r.textContent='✏️ تعديل اسم الموسم';
   r.onclick=async()=>{
-    const name=(prompt('اسم الموسم الجديد',activeSeasonName)||'').trim();
+    const name=(await askText('اسم الموسم الجديد',activeSeasonName)||'').trim();
     if(!name||name===activeSeasonName)return;
     if(branchId&&branchAccess!=='active'){alert('هذا الفرع موقوف أو لم يتم التحقق من حالته.');return;}
     if(!navigator.onLine){alert('تعديل اسم الموسم يحتاج إلى اتصال بالإنترنت.');return;}
@@ -1126,7 +1140,7 @@ pvRows.splice(0,pvRows.length,...clean);
     const fid=(edit||del).dataset[edit?'fertEdit':'fertDel'],item=fertTypes().find(f=>f.id===fid);if(!item)return;
     let list;
     if(del){if(!confirm('حذف السماد «'+item.name+'» من القائمة؟'))return;list=fertTypes().filter(f=>f.id!==fid);}
-    else{const norm=prompt('الكمية المسموحة لـ '+item.name,item.norm);if(!norm||!norm.trim())return;list=fertTypes().map(f=>f.id===fid?{...f,norm:norm.trim()}:f);
+    else{const norm=await askText('الكمية المسموحة لـ '+item.name,item.norm);if(!norm||!norm.trim())return;list=fertTypes().map(f=>f.id===fid?{...f,norm:norm.trim()}:f);
      body.querySelectorAll('tr').forEach(tr=>{if(tr.querySelector('[data-pv-col="0"]').value===item.name)tr.querySelector('[data-pv-col="1"]').value=norm.trim();});}
     const ok=await writeFerts(list);refreshFerts();if(!ok)farmToast('لم يصل التغيير إلى الخادم بعد',false);
    };
@@ -1410,7 +1424,7 @@ async function tasksView(){
   if(currentRole==='admin')area.innerHTML=`<form id="taskForm" class="form"><div class="field"><label>المستخدم</label><select id="taskTo" required><option value="">اختر المستخدم</option>${staff.map(x=>`<option value="${esc(x.uid)}" data-email="${esc(x.email||'')}" data-name="${esc(x.name||x.email||x.uid)}">${esc(x.name||x.email||x.uid)}</option>`).join('')}</select></div><div class="field"><label>عنوان المهمة</label><input id="taskTitle" required></div><div class="field"><label>تاريخ الاستحقاق (اختياري)</label><input id="taskDue" type="date"></div><div class="field" style="grid-column:1/-1"><label>التفاصيل</label><textarea id="taskDesc"></textarea></div><button class="btn">إرسال المهمة</button></form><p id="taskMsg" class="hint"></p><hr>`;
   area.innerHTML+=`<h3>${currentRole==='admin'?'جميع المهام':'مهامي'}</h3><div class="tablewrap"><table><thead><tr><th>المهمة</th><th>المستخدم</th><th>التاريخ</th><th>الحالة</th><th>ملاحظات / تحديث</th><th></th></tr></thead><tbody>${shown.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')).map(t=>`<tr><td><b>${esc(t.title)}</b><br>${esc(t.description||'')}<br><small>موعد: ${esc(t.dueDate||'—')}</small></td><td>${esc(t.assigneeName||'—')}</td><td>${esc((t.createdAt||'').slice(0,10))}</td><td>${esc(t.status||'جديدة')}</td><td>${esc(t.note||'—')}</td><td>${currentRole==='admin'?'<span>مراقبة</span>':`<button class="btn light" data-update="${esc(t.id)}">تحديث</button>`}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">لا توجد مهام</td></tr>'}</tbody></table></div>`;
   if(currentRole==='admin'){$('taskForm').onsubmit=async e=>{e.preventDefault();let opt=$('taskTo').selectedOptions[0];let item={assigneeUid:opt.value,assigneeName:opt.dataset.name,assigneeEmail:opt.dataset.email,title:$('taskTitle').value.trim(),description:$('taskDesc').value.trim(),dueDate:$('taskDue').value,status:'جديدة',note:'',createdAt:new Date().toISOString(),createdBy:activeUser.uid};if(!item.title)return;try{await taskCol.add(item);tasksView()}catch(err){$('taskMsg').textContent='تعذر إرسال المهمة: '+err.message}}}
-  else area.querySelectorAll('[data-update]').forEach(b=>b.onclick=async()=>{let t=shown.find(x=>x.id===b.dataset.update);if(!t)return;let status=prompt('حالة المهمة: جديدة / قيد التنفيذ / مكتملة',t.status||'قيد التنفيذ');if(status===null)return;let note=prompt('ملاحظات أو تقرير الإنجاز',t.note||'');try{await taskCol.doc(t.id).update({status,note,updatedAt:new Date().toISOString()});tasksView()}catch(err){alert('تعذر تحديث المهمة: '+err.message)}});
+  else area.querySelectorAll('[data-update]').forEach(b=>b.onclick=async()=>{let t=shown.find(x=>x.id===b.dataset.update);if(!t)return;let status=await askText('حالة المهمة: جديدة / قيد التنفيذ / مكتملة',t.status||'قيد التنفيذ');if(status===null)return;let note=await askText('ملاحظات أو تقرير الإنجاز',t.note||'');try{await taskCol.doc(t.id).update({status,note,updatedAt:new Date().toISOString()});tasksView()}catch(err){alert('تعذر تحديث المهمة: '+err.message)}});
  }catch(e){$('tasksContent').textContent='تعذر تحميل المهام. تحقق من اتصال Firebase وقواعد Firestore: '+e.message}
 }
 
@@ -1996,11 +2010,11 @@ function distributionEditor(){
  function bindDistributionActions(farmer,backMode='list'){
   $('distributionDetail').querySelectorAll('[data-edit-distribution]').forEach(btn=>btn.onclick=async()=>{
    const old=get('distributions').find(x=>String(x.id)===btn.dataset.editDistribution);if(!old)return;
-   const newName=prompt('اسم المنتج',old.product||'');if(newName===null)return;const master=findProductByName(newName.trim());if(!master){alert('المنتج غير موجود في سجل المنتجات والمخزون.');return;}
-   const date=prompt('تاريخ الاستلام (YYYY-MM-DD)',String(old.date||localToday()));if(date===null)return;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){alert('أدخل التاريخ بالصيغة YYYY-MM-DD.');return;}
-   const rawQty=prompt('الكمية المستلمة',String(old.quantity??''));if(rawQty===null)return;const quantity=Number(rawQty);if(!Number.isFinite(quantity)||quantity<=0){alert('أدخل كمية صحيحة أكبر من صفر.');return;}
-   const rawPrice=prompt('سعر الوحدة',String(old.unit_price??master.unit_price??0));if(rawPrice===null)return;const unitPrice=Number(rawPrice);if(!Number.isFinite(unitPrice)||unitPrice<0){alert('أدخل سعراً صحيحاً غير سالب.');return;}
-   const notes=prompt('ملاحظات التوزيع',String(old.notes||''));if(notes===null)return;
+   const newName=await askText('اسم المنتج',old.product||'');if(newName===null)return;const master=findProductByName(newName.trim());if(!master){alert('المنتج غير موجود في سجل المنتجات والمخزون.');return;}
+   const date=await askText('تاريخ الاستلام (YYYY-MM-DD)',String(old.date||localToday()));if(date===null)return;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){alert('أدخل التاريخ بالصيغة YYYY-MM-DD.');return;}
+   const rawQty=await askText('الكمية المستلمة',String(old.quantity??''));if(rawQty===null)return;const quantity=Number(rawQty);if(!Number.isFinite(quantity)||quantity<=0){alert('أدخل كمية صحيحة أكبر من صفر.');return;}
+   const rawPrice=await askText('سعر الوحدة',String(old.unit_price??master.unit_price??0));if(rawPrice===null)return;const unitPrice=Number(rawPrice);if(!Number.isFinite(unitPrice)||unitPrice<0){alert('أدخل سعراً صحيحاً غير سالب.');return;}
+   const notes=await askText('ملاحظات التوزيع',String(old.notes||''));if(notes===null)return;
    const same=sameProductAndUnit(old,{product:master.name,product_code:master.code,unit:master.unit}),stock=availableStock(master)+(same?(Number(old.quantity)||0):0);if(quantity>stock+1e-9){alert(`المخزون غير كافٍ. المتوفر: ${Math.max(0,stock)} ${master.unit||''}.`);return;}
    if(old.order_number){const requested=requestedForOrder(old.order_number,{product:master.name,product_code:master.code,unit:master.unit},old.farmer),already=distributedForOrder(old.order_number,{product:master.name,product_code:master.code,unit:master.unit},'',old.farmer)-(same?(Number(old.quantity)||0):0);if(requested<=0||quantity+already>requested+1e-9){alert('الكمية المعدلة تتجاوز الكمية المطلوبة في الطلبية.');return;}}
    const changed={...old,date,product:master.name,product_code:master.code||'',product_type:master.type||'',quantity,unit:master.unit||'',unit_price:unitPrice,source:master.source||old.source||'',reference:master.reference||old.reference||'',notes:notes.trim()||null,updatedAt:new Date().toISOString()};
@@ -2471,7 +2485,7 @@ function load(k){
   const field=key==='current_stock'&&k==='products'?['current_stock','الكمية المتوفرة','number']:d.fields.find(([fieldKey])=>fieldKey===key);
   if(!field)return;
   const [,label,type]=field;
-  const raw=prompt('تعديل '+label, obj[key]??'');
+  const raw=await askText('تعديل '+label, obj[key]??'');
   if(raw===null)return;
   const changed={...obj};
   changed[key]=raw===''?null:(type==='number'?Number(raw):raw);
