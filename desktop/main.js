@@ -17,6 +17,8 @@ if (!app.requestSingleInstanceLock()) {
     return shell.openExternal(url).then(() => true);
   });
 
+  ipcMain.on('farm:refocus', () => { if (win && win.isFocused()) { win.blur(); win.focus(); win.webContents.focus(); } });
+
   app.whenReady().then(async () => {
     const { port } = await listen(WWW);
     Menu.setApplicationMenu(null);
