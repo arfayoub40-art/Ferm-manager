@@ -27,6 +27,7 @@
     const row=(label,value)=>value?`<br><b>${label}:</b> ${esc(value)}`:'';
     return `<b>${esc(name(p))}</b>${row('الفلاح',p.farmer)}${row('المساحة (هكتار)',p.area)}${row('حالة النبات',h.status||'غير محددة')}`
       +row('آخر معاينة',v.date?`${v.date} (منذ ${h.age} يوم)`:'لا توجد')+row('الآفات',v.pests)+row('المشاكل',v.problems)+row('التوصيات',v.recommendations)+row('الزيارة القادمة',v.next_date)
+      +[['رمز القطعة',p.plot_code],['البلدية',p.commune],['تاريخ الزرع',p.sowing_date],['نوعية البذور',p.seed_quality],['الجيل',p.seed_generation],['كثافة البذور',p.seed_dose_per_ha],['طريقة الزراعة',p.sowing_method],['التربة',p.soil_type],['السقي',p.irrigation_source],['الاستغلال',p.ownership],['ملاحظات',p.notes]].map(([a,b])=>row(a,b)).join('')+`<br><button type="button" class="btn" data-plot-card="${esc(p.id)}">📚 البطاقة الكاملة</button>`
       +`<br><b>إحداثيات GPS:</b> ${Number(p.gps_lat).toFixed(7)}, ${Number(p.gps_lng).toFixed(7)}`
       +`<br><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">📍 عرض النقطة نفسها على Google Maps</a>`
       +`<br><a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">الاتجاهات إلى إحداثيات القطعة</a>`;
@@ -61,6 +62,7 @@
         const h=health(p);
         if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
         points.push(pos(p));
+        if(p.boundary?.length>2)L.polygon(p.boundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:2}).addTo(markers);
         L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).addTo(markers);
       });
       if(fit&&points.length)if(points.length===1)map.setView(points[0],18);else if(points.length>1)map.fitBounds(points,{padding:[30,30],maxZoom:18});
@@ -80,7 +82,22 @@
       }catch(e){info.textContent='تعذر الحفظ: '+(e.message||e);}
     }
 
+    map.on('popupopen',e=>{const b=e.popup.getElement()?.querySelector('[data-plot-card]');if(b)b.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===b.dataset.plotCard);if(p){close();showPlotCard(p.id);}};});
+    const corners=[],outline=L.polygon([]).addTo(map);
+    let circling=false,circleArea=null,center=null;
+    const circlePoints=(c,r)=>Array.from({length:48},(_,i)=>{const t=i*Math.PI/24;return {lat:c.lat+r*Math.sin(t)/111320,lng:c.lng+r*Math.cos(t)/(111320*Math.cos(c.lat*Math.PI/180))};});
+    const resetShape=()=>{corners.length=0;circleArea=null;center=null;outline.setLatLngs([]);};
+    if(options.polygon&&q('ok')){
+      const el=map.getContainer(),b=document.createElement('button');b.type='button';b.className='btn light';
+      const mode=on=>{circling=on;resetShape();map.dragging[on?'disable':'enable']();map.touchZoom[on?'disable':'enable']();el.style.touchAction=on?'none':'';b.textContent=on?'📐 رسم بالأركان / تحريك الخريطة':'⭕ رسم دائرة';info.textContent=on?'اضغط على مركز القطعة واسحب حتى حدودها.':'اضغط على أركان القطعة بالترتيب.';};
+      const stretch=e=>{if(!center)return;const end=map.mouseEventToLatLng(e).wrap(),r=map.distance(center,end);if(r<2)return;corners.splice(0,corners.length,...circlePoints(center,r));outline.setLatLngs(corners.map(x=>[x.lat,x.lng]));circleArea=Math.round(Math.PI*r*r/100)/100;info.textContent=`نصف القطر ${Math.round(r)} م — المساحة ${circleArea} هكتار. اضغط موافق للحفظ.`;};
+      el.addEventListener('pointerdown',e=>{if(!circling||!e.isPrimary||e.target.closest('.leaflet-control'))return;resetShape();center=map.mouseEventToLatLng(e).wrap();el.setPointerCapture(e.pointerId);e.preventDefault();});
+      el.addEventListener('pointermove',e=>{if(circling&&e.isPrimary)stretch(e);});
+      for(const type of ['pointerup','pointercancel'])el.addEventListener(type,e=>{if(circling&&e.isPrimary){if(type==='pointerup')stretch(e);center=null;}});
+      b.onclick=()=>mode(!circling);q('ok').before(b);mode(false);
+    }
     map.on('click',e=>{
+      if(options.polygon){if(circling)return;if(circleArea!==null)resetShape();const c=e.latlng.wrap();corners.push({lat:c.lat,lng:c.lng});outline.setLatLngs(corners.map(x=>[x.lat,x.lng]));info.textContent=corners.length<3?`أضف أركان القطعة بالترتيب (${corners.length}/3 على الأقل).`:`المساحة التقريبية: ${polygonHectares(corners)} هكتار. اضغط موافق للحفظ.`;return;}
       const {lat,lng}=e.latlng.wrap();
       if(picking)return setPick(lat,lng,'');
       if(q('place')?.value)return place(lat,lng);
@@ -100,7 +117,7 @@
       },()=>{info.textContent='تعذر تحديد الموقع. فعّل GPS واسمح للتطبيق بالوصول إلى الموقع.';},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
     };
     if(q('filter'))q('filter').onchange=()=>draw(true);
-    if(q('ok'))q('ok').onclick=()=>{if(!picked){info.textContent='اختر موقعاً أولاً.';return;}options.pick(picked[0],picked[1],accuracy);close();};
+    if(q('ok'))q('ok').onclick=()=>{if(options.polygon){if(corners.length<3){info.textContent='حدد ثلاثة أركان على الأقل.';return;}options.polygon(corners,circleArea??polygonHectares(corners));close();return;}if(!picked){info.textContent='اختر موقعاً أولاً.';return;}options.pick(picked[0],picked[1],accuracy);close();};
     draw(true);
     if(picking&&options.current){setPick(options.current[0],options.current[1],'');map.setView(options.current,16);}
   }
