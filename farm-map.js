@@ -8,6 +8,27 @@
   const pos=p=>[Number(p.gps_lat),Number(p.gps_lng)];
   const name=p=>p.plot_name||p.plot_code||'قطعة';
 
+  const areaHa=p=>{
+    const raw=p.area_ha??p.areaHa??p.area??p.plot_area??p.surface;
+    if(raw===undefined||raw===null||raw==='')return NaN;
+    const n=Number(String(raw).replace(',','.').replace(/[^\d.-]/g,''));
+    return Number.isFinite(n)&&n>0?n:NaN;
+  };
+  const circleBoundary=(p)=>{
+    if(!hasGps(p)||!Number.isFinite(areaHa(p)))return null;
+    const radius=Math.sqrt(areaHa(p)*10000/Math.PI),lat=Number(p.gps_lat),lng=Number(p.gps_lng);
+    return Array.from({length:72},(_,i)=>{
+      const a=2*Math.PI*i/72;
+      return {lat:lat+(radius*Math.sin(a))/111320,lng:lng+(radius*Math.cos(a))/(111320*Math.cos(lat*Math.PI/180))};
+    });
+  };
+  const toGeoJSON=boundary=>{
+    const ring=boundary.map(x=>[Number(x.lng),Number(x.lat)]);
+    if(ring.length)ring.push([...ring[0]]);
+    return {type:'Polygon',coordinates:[ring]};
+  };
+  const satelliteUrl='https://farm-manager-dz-diagnosis.farm-manager-dz.workers.dev/satellite/analyze';
+
   const style=document.createElement('style');
   style.textContent='.fm-map{position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:#fff;color:#1b2b20;direction:rtl;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}'
    +'.fm-map .bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;align-items:center}.fm-map button,.fm-map select{padding:8px 10px;border:1px solid #b8c9bd;border-radius:8px;background:#fff;color:#1b2b20;font:inherit}'
@@ -28,6 +49,8 @@
     return `<b>${esc(name(p))}</b>${row('الفلاح',p.farmer)}${row('المساحة (هكتار)',p.area)}${row('حالة النبات',h.status||'غير محددة')}`
       +row('آخر معاينة',v.date?`${v.date} (منذ ${h.age} يوم)`:'لا توجد')+row('الآفات',v.pests)+row('المشاكل',v.problems)+row('التوصيات',v.recommendations)+row('الزيارة القادمة',v.next_date)
       +[['رمز القطعة',p.plot_code],['البلدية',p.commune],['تاريخ الزرع',p.sowing_date],['نوعية البذور',p.seed_quality],['الجيل',p.seed_generation],['كثافة البذور',p.seed_dose_per_ha],['طريقة الزراعة',p.sowing_method],['التربة',p.soil_type],['السقي',p.irrigation_source],['الاستغلال',p.ownership],['ملاحظات',p.notes]].map(([a,b])=>row(a,b)).join('')+`<br><button type="button" class="btn" data-plot-card="${esc(p.id)}">📚 البطاقة الكاملة</button>`
+      +`<br><button type="button" class="btn" data-save-circle="${esc(p.id)}">⭕ اعتماد حدود المحور الدائرية</button>`
+      +`<br><button type="button" class="btn" data-satellite-analyze="${esc(p.id)}">🛰️ تحليل حالة النبات بالأقمار الصناعية</button>`
       +`<br><b>إحداثيات GPS:</b> ${Number(p.gps_lat).toFixed(7)}, ${Number(p.gps_lng).toFixed(7)}`
       +`<br><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">📍 عرض النقطة نفسها على Google Maps</a>`
       +`<br><a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">الاتجاهات إلى إحداثيات القطعة</a>`;
@@ -64,7 +87,7 @@
         const h=health(p);
         if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
         points.push(pos(p));
-        if(p.boundary?.length>2)L.polygon(p.boundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:2}).addTo(markers);
+        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:.06}).addTo(markers);
         L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).addTo(markers);
       });
       if(fit&&points.length)if(points.length===1)map.setView(points[0],18);else if(points.length>1)map.fitBounds(points,{padding:[30,30],maxZoom:18});
@@ -84,7 +107,58 @@
       }catch(e){info.textContent='تعذر الحفظ: '+(e.message||e);}
     }
 
-    map.on('popupopen',e=>{const b=e.popup.getElement()?.querySelector('[data-plot-card]');if(b)b.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===b.dataset.plotCard);if(p){close();showPlotCard(p.id);}};});
+    map.on('popupopen',e=>{
+      const root=e.popup.getElement();if(!root)return;
+      const card=root.querySelector('[data-plot-card]');
+      if(card)card.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===card.dataset.plotCard);if(p){close();showPlotCard(p.id);}};
+      const saveCircle=root.querySelector('[data-save-circle]');
+      if(saveCircle)saveCircle.onclick=async()=>{
+        const id=saveCircle.dataset.saveCircle,plot=get('land_plots').find(x=>String(x.id)===id);
+        const boundary=plot&&circleBoundary(plot);
+        if(!plot||!boundary){alert('تحقق من إحداثيات مركز المحور ومساحة القطعة بالهكتار.');return;}
+        saveCircle.disabled=true;saveCircle.textContent='⏳ جارٍ حفظ الحدود...';
+        try{
+          const updated={...plot,boundary,boundary_area:areaHa(plot),boundary_method:'center_area_circle',boundary_radius_m:Math.sqrt(areaHa(plot)*10000/Math.PI),boundary_updated_at:new Date().toISOString(),updatedAt:new Date().toISOString()};
+          await put('land_plots',get('land_plots').map(x=>String(x.id)===id?updated:x));
+          saveCircle.textContent='✓ تم اعتماد الحدود الدائرية';draw(false);
+        }catch(err){alert('تعذر حفظ الحدود: '+(err?.message||err));saveCircle.textContent='⭕ اعتماد حدود المحور الدائرية';}
+        finally{saveCircle.disabled=false;}
+      };
+      const analyze=root.querySelector('[data-satellite-analyze]');
+      if(analyze)analyze.onclick=async()=>{
+        const id=analyze.dataset.satelliteAnalyze,plot=get('land_plots').find(x=>String(x.id)===id);
+        if(!plot)return;
+        const boundary=plot.boundary?.length>2?plot.boundary:circleBoundary(plot);
+        if(!boundary){alert('لا يمكن إنشاء الحدود تلقائياً: تحقق من إحداثيات مركز المحور ومساحة القطعة بالهكتار.');return;}
+        const user=window.firebaseAuth?.currentUser;
+        if(!user){alert('يجب تسجيل الدخول إلى التطبيق أولاً.');return;}
+        const old=analyze.textContent;analyze.disabled=true;analyze.textContent='⏳ جارٍ طلب صورة Sentinel-2...';
+        try{
+          const visits=get('field_visits').filter(v=>visitMatchesPlot(v,plot)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
+          const last=visits[0]||null;
+          const token=await user.getIdToken();
+          const response=await fetch(satelliteUrl,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({
+            plot:{id:plot.id,name:name(plot),area_ha:areaHa(plot),latitude:Number(plot.gps_lat),longitude:Number(plot.gps_lng),crop:plot.crop||plot.seed_quality||'',stage:plot.stage||''},
+            geometry:toGeoJSON(boundary),
+            fieldObservation:last?[last.plant_status,last.problems,last.pests,last.recommendations].filter(Boolean).join('؛ '):''
+          })});
+          const result=await response.json().catch(()=>({}));
+          if(!response.ok||!result.ok)throw new Error(result.error||`فشل التحليل (HTTP ${response.status}).`);
+          const updated={...plot,boundary:plot.boundary?.length>2?plot.boundary:boundary,boundary_area:areaHa(plot),boundary_method:plot.boundary?.length>2?(plot.boundary_method||'manual'):'center_area_circle',boundary_radius_m:Math.sqrt(areaHa(plot)*10000/Math.PI),satellite_monitoring:result,satellite_history:[...(Array.isArray(plot.satellite_history)?plot.satellite_history:[]),result].slice(-24),updatedAt:new Date().toISOString()};
+          const all=get('land_plots').map(x=>String(x.id)===id?updated:x);
+          await put('land_plots',all);
+          analyze.textContent='✓ اكتمل التحليل الفضائي';
+          const indices=result.indices||{};
+          const fmt=v=>Number.isFinite(Number(v))?Number(v).toFixed(3):'—';
+          const summary=`تاريخ الصورة: ${result.acquisitionDate||'غير متاح'}\nNDVI: ${fmt(indices.ndvi)} | NDMI: ${fmt(indices.ndmi)} | NDRE: ${fmt(indices.ndre)}\n${result.interpretation||''}\n${result.fieldComparison||''}\n${result.heatContext||''}\n${result.thermalNote||''}`;
+          alert(summary);
+          draw(false);
+        }catch(err){
+          alert('تعذر تحليل القطعة: '+(err?.message||err));
+          analyze.textContent=old;
+        }finally{analyze.disabled=false;}
+      };
+    });
     const corners=[],outline=L.polygon([]).addTo(map);
     let circling=false,circleArea=null,center=null;
     const circlePoints=(c,r)=>Array.from({length:48},(_,i)=>{const t=i*Math.PI/24;return {lat:c.lat+r*Math.sin(t)/111320,lng:c.lng+r*Math.cos(t)/(111320*Math.cos(c.lat*Math.PI/180))};});
