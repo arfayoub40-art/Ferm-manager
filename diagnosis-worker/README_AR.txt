@@ -53,3 +53,12 @@
 ملاحظة مهمة
 ------------
 لا يمكن وضع رابط workers.dev الحقيقي في index.html قبل إنشاء Worker في حساب Cloudflare الخاص بك؛ اسم الحساب الفرعي يُحدد من Cloudflare. لذلك يتولى السكربت استخراج الرابط الفعلي بعد النشر ثم يربطه تلقائياً بالنسخ الثلاث. تشغيل السكربت يتطلب تسجيل الدخول إلى Cloudflare ومفتاح Gemini الخاص بك.
+
+
+تحديث Copernicus بعد إضافة الأسرار في Cloudflare
+------------------------------------------------
+- تأكد أن CDSE_CLIENT_ID وCDSE_CLIENT_SECRET محفوظان كـ Secret في بيئة Production.
+- إذا كان ALLOWED_ORIGINS محفوظاً كـ Secret في Cloudflare، فلا تضفه أيضاً إلى [vars] في wrangler.toml؛ النسخة الحالية تتركه ليُقرأ من Secret الموجود.
+- افتح PowerShell داخل مجلد diagnosis-worker ونفّذ: .\deploy-satellite-worker.ps1
+- هذا السكربت ينشر worker.js فقط، ولا يعيد كتابة أسرار Gemini أو Copernicus ولا يعدّل ملفات الواجهة.
+- بعد النشر يختبر /health ثم /satellite/health. النجاح في /satellite/health يعني أن OAuth قُبل فعلياً؛ ولا يعني وحده أن تحليل صورة Sentinel-2 قد اكتمل.

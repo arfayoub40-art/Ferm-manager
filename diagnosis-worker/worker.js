@@ -78,7 +78,7 @@ async function verifyFirebaseToken(request, env) {
   if (!valid) throw new Error('تعذر التحقق من توقيع جلسة الدخول.');
   return { uid: claims.sub, email: claims.email || '' };
 }
-async function verifyCompanyDiagnosisAccess(request, env, identity) {
+async function verifyCompanyDiagnosisAccess(request, env, identity, purpose = 'diagnosis') {
   const projectId = env.FIREBASE_PROJECT_ID;
   const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
   const emailId = String(identity.email || '').trim().toLowerCase();
@@ -101,8 +101,9 @@ async function verifyCompanyDiagnosisAccess(request, env, identity) {
     // Custom role IDs are dynamic, so authorization must be permission-based, not role-name-based.
     if (fields.active?.booleanValue === false) return { allowed: false, ownerUid, role };
     const isAdmin = ['admin','مسؤول','مدير','مدير الشركة'].includes(String(role).trim());
-    const canDiagnose = isAdmin || permissionNames.some(x => ['all','field_visits','engineer_space'].includes(x));
-    return { allowed: canDiagnose, ownerUid, role };
+    const allowedPermissions = purpose === 'satellite' ? ['all','land_plots','field_visits','engineer_space'] : ['all','field_visits','engineer_space'];
+    const allowed = isAdmin || permissionNames.some(x => allowedPermissions.includes(x));
+    return { allowed, ownerUid, role };
   }
   // Legacy company owner: the app accepts an owner whose own users/{uid} profile has an admin role
   // when no team_directory document exists. Mirror that rule here so the owner is not rejected.
@@ -119,6 +120,112 @@ async function verifyCompanyDiagnosisAccess(request, env, identity) {
 function cleanText(value, max = 500) {
   return String(value ?? '').replace(/[<>]/g, '').slice(0, max).trim();
 }
+function satelliteEvalscript() {
+  return `//VERSION=3
+function setup(){return {input:[{bands:["B04","B05","B08","B11","dataMask"]}],output:[{id:"indices",bands:3,sampleType:"FLOAT32"},{id:"dataMask",bands:1,sampleType:"UINT8"}]};}
+function evaluatePixel(s){const safe=(a,b)=>((a+b)!==0?(a-b)/(a+b):0);return {indices:[safe(s.B08,s.B04),safe(s.B08,s.B11),safe(s.B08,s.B05)],dataMask:[s.dataMask]};}`;
+}
+function statMean(interval, output, band = 'B0') {
+  const stats = interval?.outputs?.[output]?.bands?.[band]?.stats;
+  return stats && Number.isFinite(Number(stats.mean)) ? Number(stats.mean) : null;
+}
+async function checkCopernicusCredentials(env) {
+  if (!env.CDSE_CLIENT_ID || !env.CDSE_CLIENT_SECRET) {
+    return { ok: false, configured: false, authenticated: false, message: 'أسرار Copernicus غير مكتملة في Cloudflare.' };
+  }
+  try {
+    const response = await fetch('https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'client_credentials',
+        client_id: env.CDSE_CLIENT_ID,
+        client_secret: env.CDSE_CLIENT_SECRET
+      }),
+      signal: AbortSignal.timeout(12000)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.access_token) {
+      return {
+        ok: false, configured: true, authenticated: false,
+        providerStatus: response.status,
+        message: response.status === 401 || response.status === 400
+          ? 'رفض Copernicus بيانات OAuth. تحقق من Client ID وClient Secret.'
+          : `تعذر التحقق من Copernicus (HTTP ${response.status}).`
+      };
+    }
+    return { ok: true, configured: true, authenticated: true, provider: 'Copernicus Data Space Ecosystem' };
+  } catch {
+    return { ok: false, configured: true, authenticated: false, message: 'تعذر الاتصال بخادم تسجيل الدخول في Copernicus.' };
+  }
+}
+async function runSatelliteAnalysis(request, env, cors) {
+  if (!env.CDSE_CLIENT_ID || !env.CDSE_CLIENT_SECRET) {
+    return json({ error: 'خدمة الأقمار الصناعية غير مكتملة الإعداد. يلزم إنشاء OAuth Client في Copernicus Data Space وإضافة CDSE_CLIENT_ID وCDSE_CLIENT_SECRET إلى Cloudflare Secrets.' }, 503, cors);
+  }
+  let identity;
+  try { identity = await verifyFirebaseToken(request, env); }
+  catch (e) { return json({ error: e?.message || 'تعذر التحقق من جلسة الدخول.' }, 401, cors); }
+  try {
+    const membership = await verifyCompanyDiagnosisAccess(request, env, identity, 'satellite');
+    if (!membership.allowed) return json({ error: 'يلزم امتلاك صلاحية إدارة القطع أو المتابعة الميدانية لإجراء التحليل الفضائي.' }, 403, cors);
+  } catch (e) { return json({ error: e?.message || 'تعذر التحقق من صلاحيات الحساب.' }, 503, cors); }
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'بيانات طلب التحليل غير صالحة.' }, 400, cors); }
+  const coords = body?.geometry?.coordinates?.[0];
+  if (!Array.isArray(coords) || coords.length < 4 || coords.length > 110 || coords.some(p => !Array.isArray(p) || p.length < 2 || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])) || Math.abs(Number(p[0])) > 180 || Math.abs(Number(p[1])) > 90)) {
+    return json({ error: 'حدود القطعة غير صالحة. أعد تحديد مركز المحور والمساحة أو ارسم الحدود يدوياً.' }, 400, cors);
+  }
+  const lons = coords.map(p => Number(p[0])), lats = coords.map(p => Number(p[1]));
+  const bbox = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+  if (bbox[2] - bbox[0] > 0.2 || bbox[3] - bbox[1] > 0.2) return json({ error: 'مساحة الحدود أكبر من النطاق المسموح للتحليل. تحقق من المساحة والإحداثيات.' }, 400, cors);
+  try {
+    const tokenResponse = await fetch('https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: env.CDSE_CLIENT_ID, client_secret: env.CDSE_CLIENT_SECRET }),
+      signal: AbortSignal.timeout(12000)
+    });
+    const tokenData = await tokenResponse.json().catch(() => ({}));
+    if (!tokenResponse.ok || !tokenData.access_token) return json({ error: tokenResponse.status === 401 ? 'رفض Copernicus بيانات OAuth. راجع CDSE_CLIENT_ID وCDSE_CLIENT_SECRET.' : `تعذر تسجيل الدخول إلى Copernicus (HTTP ${tokenResponse.status}).` }, 502, cors);
+    const to = new Date(), from = new Date(Date.now() - 75 * 86400000);
+    const iso = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
+    const statsRequest = {
+      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: 55, mosaickingOrder: 'leastCC' } }] },
+      aggregation: { timeRange: { from: iso(from), to: iso(to) }, aggregationInterval: { of: 'P5D' }, lastIntervalBehavior: 'SHORTEN', resx: 10, resy: 10, evalscript: satelliteEvalscript() }
+    };
+    const statsResponse = await fetch('https://sh.dataspace.copernicus.eu/statistics/v1', {
+      method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(statsRequest), signal: AbortSignal.timeout(45000)
+    });
+    const statsData = await statsResponse.json().catch(() => ({}));
+    if (!statsResponse.ok) return json({ error: statsResponse.status === 401 ? 'انتهت صلاحية جلسة Copernicus أو OAuth غير مخوّل.' : statsResponse.status === 403 ? 'حساب Copernicus لا يملك صلاحية الوصول إلى Sentinel Hub Statistics API.' : `فشل تحليل Sentinel-2 (HTTP ${statsResponse.status}). ${cleanText(statsData.message || statsData.error || '', 180)}` }, 502, cors);
+    const valid = (statsData.data || []).map(item => ({
+      interval: item.interval,
+      ndvi: statMean(item, 'indices', 'B0'), ndmi: statMean(item, 'indices', 'B1'), ndre: statMean(item, 'indices', 'B2'),
+      validFraction: statMean(item, 'dataMask', 'B0'),
+      samples: item.outputs?.indices?.bands?.B0?.stats?.sampleCount || 0
+    })).filter(x => x.ndvi !== null && x.ndmi !== null && x.ndre !== null && x.samples > 0 && (x.validFraction === null || x.validFraction > 0)).sort((a,b) => String(b.interval?.from||'').localeCompare(String(a.interval?.from||'')));
+    if (!valid.length) return json({ error: 'لم نعثر على صورة Sentinel-2 صافية وصالحة داخل حدود القطعة خلال آخر 75 يوماً. جرّب لاحقاً أو وسّع الفترة.' }, 404, cors);
+    const best = valid[0];
+    const ndviClass = best.ndvi < 0.2 ? 'غطاء نباتي ضعيف أو تربة ظاهرة' : best.ndvi < 0.45 ? 'غطاء نباتي متوسط' : 'غطاء نباتي نشط';
+    const moistureClass = best.ndmi < 0.05 ? 'مؤشر رطوبة نباتية منخفض؛ افحص احتمال الإجهاد المائي ميدانياً' : best.ndmi < 0.2 ? 'مؤشر رطوبة نباتية متوسط' : 'مؤشر رطوبة نباتية أعلى نسبياً';
+    const lat = Number(body.plot?.latitude), lon = Number(body.plot?.longitude);
+    let weather = null;
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      try {
+        const w = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max&past_days=7&forecast_days=1&timezone=UTC`, { signal: AbortSignal.timeout(8000) });
+        const wd = await w.json(); const values = wd.daily?.temperature_2m_max || [];
+        if (values.length) weather = { source: 'Open-Meteo air temperature (not satellite surface temperature)', maxTemperatureC: Math.max(...values.map(Number).filter(Number.isFinite)), dates: wd.daily.time };
+      } catch { /* weather is supplementary */ }
+    }
+    const field = cleanText(body.fieldObservation || '', 120);
+    const comparison = field ? `المعاينة الميدانية المسجلة: ${field}. المؤشرات الفضائية تصف متوسط الغطاء النباتي داخل المضلع ولا تثبت سبب العرض؛ قارنها بملاحظات الزيارة والصور.` : 'لا توجد معاينة ميدانية مسجلة للمقارنة. سجّل زيارة ميدانية حديثة لتقييم التطابق.';
+    const heatContext = weather?.maxTemperatureC >= 38 ? 'تنبيه مناخي: حرارة الهواء القصوى مرتفعة جداً خلال الفترة؛ افحص أعراض الإجهاد الحراري ميدانياً.' : weather?.maxTemperatureC >= 35 ? 'تنبيه مناخي: حرارة الهواء مرتفعة وقد تزيد الطلب التبخري؛ راقب النبات والري.' : weather ? 'لم تظهر حرارة هواء قصوى مرتفعة وفق حد التنبيه العام المستخدم؛ لا ينفي ذلك وجود إجهاد موضعي.' : 'بيانات الطقس المساندة غير متاحة.';
+    return json({ ok: true, provider: 'Copernicus Data Space Ecosystem — Sentinel-2 L2A', acquisitionDate: best.interval?.from?.slice(0,10) || null, intervalTo: best.interval?.to?.slice(0,10) || null, cloudFilterPercent: 55, resolutionMeters: 10, sampleCount: best.samples, indices: { ndvi: best.ndvi, ndmi: best.ndmi, ndre: best.ndre }, interpretation: `${ndviClass}. ${moistureClass}. مؤشر NDRE لمتابعة الكلوروفيل. هذه مؤشرات استرشادية وتتأثر بمرحلة المحصول والتربة والري.`, fieldComparison: comparison, heatContext, weather, thermalSatelliteData: false, thermalNote: 'Sentinel-2 لا يقيس حرارة سطح النبات مباشرة؛ درجة حرارة الهواء من Open-Meteo سياق مناخي مساعد وليست قياساً حرارياً فضائياً.', analyzedAt: new Date().toISOString() }, 200, cors);
+  } catch (e) {
+    return json({ error: 'تعذر إكمال الاتصال بخدمة Copernicus. تحقق من الإنترنت وإعداد OAuth ثم أعد المحاولة.' }, 502, cors);
+  }
+}
 
 export default {
   async fetch(request, env) {
@@ -129,11 +236,16 @@ export default {
       return new Response(null, { status: 204, headers: cors });
     }
     const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/satellite/health') {
+      const result = await checkCopernicusCredentials(env);
+      return json(result, result.ok ? 200 : (result.configured ? 502 : 503), cors);
+    }
     if (request.method === 'GET' && url.pathname === '/health') {
       const configured = !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID);
+      const satelliteConfigured = !!(env.CDSE_CLIENT_ID && env.CDSE_CLIENT_SECRET && env.FIREBASE_PROJECT_ID);
       const model = cleanText(env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 80);
       if (!configured) {
-        return json({ ok: false, configured: false, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', message: 'إعداد مفتاح Gemini أو مشروع Firebase ناقص.' }, 503, cors);
+        return json({ ok: false, configured: false, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', satelliteConfigured, message: 'إعداد مفتاح Gemini أو مشروع Firebase ناقص.' }, 503, cors);
       }
       // Do not treat the mere presence of a secret as proof that Google accepts it.
       // A metadata-only model-list request validates the key without generating content or consuming model output.
@@ -152,10 +264,14 @@ export default {
         const models = Array.isArray(catalog.models) ? catalog.models : [];
         const selected = models.find(item => String(item.name || '') === `models/${model}` || String(item.name || '').endsWith(`/models/${model}`));
         const modelAvailable = !!selected && (selected.supportedGenerationMethods || []).includes('generateContent');
-        return json({ ok: true, configured: true, geminiKeyValid: true, model, modelAvailable, service: 'farm-manager-diagnosis', message: modelAvailable ? 'مفتاح Gemini صالح والنموذج متاح.' : 'المفتاح صالح، لكن النموذج المحدد غير ظاهر أو لا يدعم generateContent.' }, 200, cors);
+        return json({ ok: true, configured: true, satelliteConfigured, geminiKeyValid: true, model, modelAvailable, service: 'farm-manager-diagnosis', message: modelAvailable ? 'مفتاح Gemini صالح والنموذج متاح.' : 'المفتاح صالح، لكن النموذج المحدد غير ظاهر أو لا يدعم generateContent.' }, 200, cors);
       } catch (error) {
         return json({ ok: false, configured: true, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', message: 'تعذر الاتصال بخوادم Google للتحقق من المفتاح. تحقق من اتصال الخدمة ثم أعد المحاولة.' }, 200, cors);
       }
+    }
+    if (request.method === 'POST' && url.pathname === '/satellite/analyze') {
+      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
+      return runSatelliteAnalysis(request, env, cors);
     }
     if (request.method !== 'POST' || url.pathname !== '/diagnose') return json({ error: 'المسار غير موجود.' }, 404, cors);
     if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);

@@ -79,6 +79,10 @@ const request = () => new Request('https://worker.test/diagnose', {
   headers: { Origin: 'http://localhost:8000', Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
   body: JSON.stringify({ images: [{ mimeType: 'image/jpeg', data: 'aGVsbG8=' }], context: { crop: 'قمح' } })
 });
+response = await diagnosis.fetch(new Request('https://worker.test/satellite/analyze', { method: 'POST', headers: { Origin: 'http://localhost:8000', 'Content-Type': 'application/json' }, body: JSON.stringify({}) }), env);
+assert.equal(response.status, 503, 'satellite service must fail clearly until Copernicus OAuth secrets are configured');
+assert.match((await response.json()).error, /CDSE_CLIENT_ID/);
+
 response = await diagnosis.fetch(new Request('https://worker.test/health'), env);
 const health = await response.json();
 assert.equal(response.status, 200);
