@@ -55,10 +55,12 @@
     const close=()=>{map.remove();box.remove();};
     const setPick=(lat,lng,acc)=>{picked=[lat,lng];accuracy=acc;if(pickMarker)pickMarker.setLatLng(picked);else pickMarker=L.circleMarker(picked,{radius:10,color:'#1565c0',fillOpacity:.8}).addTo(map);info.textContent=`الموقع المختار: ${lat.toFixed(6)}, ${lng.toFixed(6)}`;};
 
+    const region=document.createElement('select');region.add(new Option('🗺️ كل المناطق',''));farmRegions().forEach(r=>region.add(new Option(r,r)));
+    if(!picking){box.querySelector('.bar').append(region);region.onchange=()=>draw(true);farmMapTools(map,box,info);}
     function draw(fit){
       markers.clearLayers();
       const filter=q('filter')?.value||'',points=[];
-      get('land_plots').filter(hasGps).forEach(p=>{
+      get('land_plots').filter(hasGps).filter(p=>plotInRegion(p,region.value)).forEach(p=>{
         const h=health(p);
         if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
         points.push(pos(p));
@@ -97,6 +99,7 @@
       b.onclick=()=>mode(!circling);q('ok').before(b);mode(false);
     }
     map.on('click',e=>{
+      if(map._fmMeasuring)return;
       if(options.polygon){if(circling)return;if(circleArea!==null)resetShape();const c=e.latlng.wrap();corners.push({lat:c.lat,lng:c.lng});outline.setLatLngs(corners.map(x=>[x.lat,x.lng]));info.textContent=corners.length<3?`أضف أركان القطعة بالترتيب (${corners.length}/3 على الأقل).`:`المساحة التقريبية: ${polygonHectares(corners)} هكتار. اضغط موافق للحفظ.`;return;}
       const {lat,lng}=e.latlng.wrap();
       if(picking)return setPick(lat,lng,'');
