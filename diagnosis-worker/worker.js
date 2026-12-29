@@ -122,8 +122,14 @@ function cleanText(value, max = 500) {
 }
 function satelliteEvalscript() {
   return `//VERSION=3
-function setup(){return {input:[{bands:["B04","B05","B08","B11","dataMask"]}],output:[{id:"indices",bands:3,sampleType:"FLOAT32"},{id:"dataMask",bands:1,sampleType:"UINT8"}]};}
-function evaluatePixel(s){const safe=(a,b)=>((a+b)!==0?(a-b)/(a+b):0);return {indices:[safe(s.B08,s.B04),safe(s.B08,s.B11),safe(s.B08,s.B05)],dataMask:[s.dataMask]};}`;
+function setup(){return {input:[{bands:["B04","B05","B08","B11","SCL","dataMask"]}],output:[{id:"indices",bands:3,sampleType:"FLOAT32"},{id:"dataMask",bands:1,sampleType:"UINT8"}]};}
+function evaluatePixel(s){const safe=(a,b)=>((a+b)!==0?(a-b)/(a+b):0);return {indices:[safe(s.B08,s.B04),safe(s.B08,s.B11),safe(s.B08,s.B05)],dataMask:[[3,8,9,10,11].includes(s.SCL)?0:s.dataMask]};}`;
+}
+// صورة المؤشرات: R=NDVI و G=NDMI و B=NDRE (المجال -0.2..1 على 0..255)، والشفافية = خارج الحدود أو غيوم.
+function satelliteImageEvalscript() {
+  return `//VERSION=3
+function setup(){return {input:[{bands:["B04","B05","B08","B11","SCL","dataMask"]}],output:{bands:4,sampleType:"UINT8"}};}
+function evaluatePixel(s){const nd=(a,b)=>((a+b)!==0?(a-b)/(a+b):0);const e=v=>Math.round((Math.min(1,Math.max(-0.2,v))+0.2)/1.2*255);const ok=s.dataMask&&![3,8,9,10,11].includes(s.SCL);return [e(nd(s.B08,s.B04)),e(nd(s.B08,s.B11)),e(nd(s.B08,s.B05)),ok?255:0];}`;
 }
 function statMean(interval, output, band = 'B0') {
   const stats = interval?.outputs?.[output]?.bands?.[band]?.stats;
@@ -187,11 +193,14 @@ async function runSatelliteAnalysis(request, env, cors) {
     });
     const tokenData = await tokenResponse.json().catch(() => ({}));
     if (!tokenResponse.ok || !tokenData.access_token) return json({ error: tokenResponse.status === 401 ? 'رفض Copernicus بيانات OAuth. راجع CDSE_CLIENT_ID وCDSE_CLIENT_SECRET.' : `تعذر تسجيل الدخول إلى Copernicus (HTTP ${tokenResponse.status}).` }, 502, cors);
-    const to = new Date(), from = new Date(Date.now() - 75 * 86400000);
+    const mapMode = body.mode === 'map';
+    const mPerLat = 111320, mPerLon = 111320 * Math.cos(bbox[1] * Math.PI / 180);
+    const before = mapMode && /^\d{4}-\d{2}-\d{2}$/.test(body.before || '') ? Date.parse(body.before + 'T00:00:00Z') : NaN;
+    const to = new Date(Number.isFinite(before) ? Math.min(before, Date.now()) : Date.now()), from = new Date(to.getTime() - (mapMode ? 45 : 75) * 86400000);
     const iso = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const statsRequest = {
-      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: 55, mosaickingOrder: 'leastCC' } }] },
-      aggregation: { timeRange: { from: iso(from), to: iso(to) }, aggregationInterval: { of: 'P5D' }, lastIntervalBehavior: 'SHORTEN', resx: 10, resy: 10, evalscript: satelliteEvalscript() }
+      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode ? 80 : 55, mosaickingOrder: 'leastCC' } }] },
+      aggregation: { timeRange: { from: iso(from), to: iso(to) }, aggregationInterval: { of: mapMode ? 'P1D' : 'P5D' }, lastIntervalBehavior: 'SHORTEN', resx: 10 / mPerLon, resy: 10 / mPerLat, evalscript: satelliteEvalscript() }
     };
     const statsResponse = await fetch('https://sh.dataspace.copernicus.eu/statistics/v1', {
       method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -203,9 +212,31 @@ async function runSatelliteAnalysis(request, env, cors) {
       interval: item.interval,
       ndvi: statMean(item, 'indices', 'B0'), ndmi: statMean(item, 'indices', 'B1'), ndre: statMean(item, 'indices', 'B2'),
       validFraction: statMean(item, 'dataMask', 'B0'),
-      samples: item.outputs?.indices?.bands?.B0?.stats?.sampleCount || 0
+      samples: item.outputs?.indices?.bands?.B0?.stats?.sampleCount || 0,
+      noData: item.outputs?.indices?.bands?.B0?.stats?.noDataCount || 0
     })).filter(x => x.ndvi !== null && x.ndmi !== null && x.ndre !== null && x.samples > 0 && (x.validFraction === null || x.validFraction > 0)).sort((a,b) => String(b.interval?.from||'').localeCompare(String(a.interval?.from||'')));
     if (!valid.length) return json({ error: 'لم نعثر على صورة Sentinel-2 صافية وصالحة داخل حدود القطعة خلال آخر 75 يوماً. جرّب لاحقاً أو وسّع الفترة.' }, 404, cors);
+    if (mapMode) {
+      // أحدث يوم تظهر فيه 70% على الأقل من أفضل تغطية صافية للقطعة
+      const clear = item => item.samples - (item.noData || 0);
+      const top = Math.max(...valid.map(clear));
+      const day = valid.find(item => clear(item) >= 0.7 * top).interval.from.slice(0, 10);
+      const size = m => Math.min(512, Math.max(8, Math.round(m / 10)));
+      const width = size((bbox[2] - bbox[0]) * mPerLon), height = size((bbox[3] - bbox[1]) * mPerLat);
+      const imageResponse = await fetch('https://sh.dataspace.copernicus.eu/api/v1/process', {
+        method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'image/png' },
+        body: JSON.stringify({
+          input: { bounds: statsRequest.input.bounds, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: `${day}T00:00:00Z`, to: `${day}T23:59:59Z` } } }] },
+          output: { width, height, responses: [{ identifier: 'default', format: { type: 'image/png' } }] },
+          evalscript: satelliteImageEvalscript()
+        }), signal: AbortSignal.timeout(45000)
+      });
+      if (!imageResponse.ok) return json({ error: `تعذر إنشاء صورة المؤشرات (HTTP ${imageResponse.status}).` }, 502, cors);
+      const bytes = new Uint8Array(await imageResponse.arrayBuffer());
+      let binary = '';
+      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      return json({ ok: true, mode: 'map', acquisitionDate: day, bbox, width, height, image: btoa(binary) }, 200, cors);
+    }
     const best = valid[0];
     const ndviClass = best.ndvi < 0.2 ? 'غطاء نباتي ضعيف أو تربة ظاهرة' : best.ndvi < 0.45 ? 'غطاء نباتي متوسط' : 'غطاء نباتي نشط';
     const moistureClass = best.ndmi < 0.05 ? 'مؤشر رطوبة نباتية منخفض؛ افحص احتمال الإجهاد المائي ميدانياً' : best.ndmi < 0.2 ? 'مؤشر رطوبة نباتية متوسط' : 'مؤشر رطوبة نباتية أعلى نسبياً';

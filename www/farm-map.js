@@ -29,10 +29,117 @@
   };
   const satelliteUrl='https://farm-manager-dz-diagnosis.farm-manager-dz.workers.dev/satellite/analyze';
 
+  /* ===== ألوان المؤشرات ومناطق المشاكل ===== */
+  const RAMP=['#c62828','#ef6c00','#fdd835','#7cb342','#1b5e20'];
+  const INDICES={ndvi:{label:'NDVI — قوة النبات',ch:0,breaks:[.2,.35,.5,.65],floor:.2,delta:.15},
+    ndmi:{label:'NDMI — رطوبة النبات',ch:1,breaks:[-.05,.05,.15,.3],floor:-.05,delta:.12},
+    ndre:{label:'NDRE — الكلوروفيل',ch:2,breaks:[.15,.25,.35,.45],floor:.15,delta:.1}};
+  const rgb=RAMP.map(h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)));
+  const AUTO_KEY='farm_map_autoopen';
+  const read=k=>{try{return localStorage.getItem(k);}catch(e){return null;}};
+  const write=(k,v)=>{try{localStorage.setItem(k,v);return true;}catch(e){return false;}};
+  const idxKey=p=>`fm_idx_${companyUid||''}_${p.id}`;
+  const boundaryOf=p=>p.boundary?.length>2?p.boundary:circleBoundary(p);
+  const shapeOf=b=>b.map(x=>`${Number(x.lat).toFixed(5)},${Number(x.lng).toFixed(5)}`).join(';');
+  const memory=new Map();
+  function history(p){
+    const k=idxKey(p),b=boundaryOf(p);let list=memory.get(k);
+    if(!list){try{list=JSON.parse(read(k))||[];}catch(e){list=[];}if(!Array.isArray(list))list=[list];}
+    memory.set(k,list);
+    return b?list.filter(d=>d.shape===shapeOf(b)).sort((x,y)=>x.date.localeCompare(y.date)):[];
+  }
+  const saved=p=>history(p).pop()||null;
+  function keep(p,d){
+    const list=[...history(p).filter(x=>x.date!==d.date),d].sort((x,y)=>x.date.localeCompare(y.date)).slice(-6);
+    memory.set(idxKey(p),list);
+    const pack=l=>JSON.stringify(l.map(({date,bbox,image,shape})=>({date,bbox,image,shape})));
+    if(!write(idxKey(p),pack(list)))write(idxKey(p),pack(list.slice(-2)));
+  }
+  /* حدود استرشادية لكل مرحلة؛ off = لا معنى لكشف الضعف (أرض عارية أو نضج طبيعي) */
+  const STAGES={'تحضير الأرض':{off:true},'الزرع':{off:true},'الإنبات':{floor:.12,delta:.08},'النمو':{floor:.25},'التفريع':{floor:.35},'الإزهار':{floor:.45},'الإثمار':{floor:.4},'النضج':{off:true},'الحصاد':{off:true}};
+  function stageOf(p,date){
+    const v=get('field_visits').filter(v=>v.stage&&visitMatchesPlot(v,p)&&(!date||String(v.date||'')<=date)).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))[0];
+    return v?v.stage:'';
+  }
+  const alertsKey=()=>`fm_idx_alerts_${companyUid||''}`;
+  const readAlerts=()=>{try{return JSON.parse(read(alertsKey()))||{};}catch(e){return {};}};
+  window.farmIndexAlerts=()=>Object.entries(readAlerts()).filter(([id])=>get('land_plots').some(p=>String(p.id)===id)).map(([,a])=>a);
+  /* الفرق بين صورتين على البكسلات الصافية في الاثنتين */
+  function compareGrids(oldD,newD,key){
+    if(oldD.width!==newD.width||oldD.height!==newD.height)return null;
+    const a=analyzeGrid(oldD,key),b=analyzeGrid(newD,key);if(!a||!b)return null;
+    const diff=b.values.map((v,i)=>v===null||a.values[i]===null?null:v-a.values[i]),common=diff.filter(v=>v!==null).sort((x,y)=>x-y);
+    if(!common.length)return null;
+    return {diff,median:common[Math.floor(common.length/2)],down:Math.round(100*common.filter(v=>v<-.1).length/common.length),up:Math.round(100*common.filter(v=>v>.1).length/common.length)};
+  }
+  window.farmCompareGrids=compareGrids;
+  async function checkDecline(p){
+    const list=history(p);if(list.length<2)return;
+    const [oldD,newD]=list.slice(-2);await decode(oldD);await decode(newD);
+    const c=compareGrids(oldD,newD,'ndvi'),stage=stageOf(p,newD.date),all=readAlerts();
+    delete all[String(p.id)];
+    if(c&&!['النضج','الحصاد'].includes(stage)&&(c.median<=-.1||c.down>=15))all[String(p.id)]={name:name(p),farmer:p.farmer||'',from:oldD.date,to:newD.date,median:c.median,down:c.down};
+    write(alertsKey(),JSON.stringify(all));
+  }
+  function decode(d){
+    if(d.pixels)return Promise.resolve(d);
+    return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{
+      const c=document.createElement('canvas');c.width=img.width;c.height=img.height;const g=c.getContext('2d');g.drawImage(img,0,0);
+      d.width=img.width;d.height=img.height;d.pixels=g.getImageData(0,0,img.width,img.height).data;resolve(d);
+    };img.onerror=()=>reject(new Error('صورة المؤشرات تالفة.'));img.src='data:image/png;base64,'+d.image;});
+  }
+  /* منطقة المشكل: 4 بكسلات متجاورة على الأقل (≈0.04 هكتار) أضعف من وسيط القطعة أو تحت الحد الأدنى */
+  function analyzeGrid(d,key,stage){
+    const rule=STAGES[stage]||{},base=INDICES[key],cfg={...base,delta:rule.delta&&key==='ndvi'?rule.delta:base.delta,floor:rule.floor!==undefined&&key==='ndvi'?rule.floor:base.floor},{width:w,height:h,pixels,bbox}=d,values=new Array(w*h).fill(null);
+    for(let i=0;i<w*h;i++)if(pixels[i*4+3]>127)values[i]=pixels[i*4+cfg.ch]/255*1.2-.2;
+    const sorted=values.filter(v=>v!==null).sort((a,b)=>a-b);
+    if(!sorted.length)return null;
+    const median=sorted[Math.floor(sorted.length/2)],limit=Math.max(cfg.floor,median-cfg.delta);
+    const bad=values.map(v=>!rule.off&&v!==null&&v<limit),seen=new Array(w*h).fill(false),zones=[];
+    const pixelHa=((bbox[2]-bbox[0])*111320*Math.cos(bbox[1]*Math.PI/180)/w)*((bbox[3]-bbox[1])*111320/h)/10000;
+    for(let start=0;start<w*h;start++){
+      if(!bad[start]||seen[start])continue;
+      const stack=[start],cells=[];seen[start]=true;
+      while(stack.length){const i=stack.pop();cells.push(i);const x=i%w,y=Math.floor(i/w);
+        for(const [nx,ny] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]){const n=ny*w+nx;if(nx>=0&&ny>=0&&nx<w&&ny<h&&bad[n]&&!seen[n]){seen[n]=true;stack.push(n);}}}
+      if(cells.length<4)continue;
+      const cx=cells.reduce((s,i)=>s+i%w+.5,0)/cells.length/w,cy=cells.reduce((s,i)=>s+Math.floor(i/w)+.5,0)/cells.length/h;
+      const side=(cy<.4?'شمال':cy>.6?'جنوب':'')+(cx>.6?' شرق':cx<.4?' غرب':'');
+      zones.push({lat:bbox[3]-cy*(bbox[3]-bbox[1]),lng:bbox[0]+cx*(bbox[2]-bbox[0]),areaHa:cells.length*pixelHa,side:side.trim()||'الوسط',mean:cells.reduce((s,i)=>s+values[i],0)/cells.length,cells:cells.length});
+    }
+    zones.sort((a,b)=>b.cells-a.cells);
+    return {values,median,zones,badPercent:Math.round(100*bad.filter(Boolean).length/sorted.length),coverage:sorted.length};
+  }
+  window.farmAnalyzeGrid=analyzeGrid;
+  function colorImage(d,key,values){
+    const c=document.createElement('canvas');c.width=d.width;c.height=d.height;const g=c.getContext('2d'),out=g.createImageData(d.width,d.height);
+    values.forEach((v,i)=>{if(v===null)return;const [r,gr,b]=rgb[INDICES[key].breaks.filter(t=>v>=t).length];out.data.set([r,gr,b,255],i*4);});
+    g.putImageData(out,0,0);
+    const big=document.createElement('canvas'),scale=8;big.width=d.width*scale;big.height=d.height*scale;
+    const bg=big.getContext('2d');bg.imageSmoothingEnabled=false;bg.drawImage(c,0,0,big.width,big.height);return big.toDataURL();
+  }
+  async function fetchIndices(p,before){
+    const boundary=boundaryOf(p);
+    if(!boundary)throw new Error('لا توجد حدود: أدخل المساحة بالهكتار أو ارسم الحدود.');
+    const user=window.firebaseAuth?.currentUser;
+    if(!user)throw new Error('يجب تسجيل الدخول أولاً.');
+    const response=await fetch(satelliteUrl,{method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json'},body:JSON.stringify({mode:'map',before,plot:{id:p.id},geometry:toGeoJSON(boundary)})});
+    const r=await response.json().catch(()=>({}));
+    if(!response.ok||!r.ok)throw new Error(r.error||`فشل التحليل (HTTP ${response.status}).`);
+    if(!r.image)throw new Error('خدمة التحليل لم تُحدّث بعد: أعد نشر diagnosis-worker.');
+    const d={date:r.acquisitionDate,bbox:r.bbox,image:r.image,shape:shapeOf(boundary)};
+    if(before&&d.date>=before)throw new Error('خدمة التحليل لم تُحدّث بعد: أعد نشر diagnosis-worker.');
+    keep(p,d);await checkDecline(p);
+    return d;
+  }
+
   const style=document.createElement('style');
   style.textContent='.fm-map{position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:#fff;color:#1b2b20;direction:rtl;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}'
    +'.fm-map .bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;align-items:center}.fm-map button,.fm-map select{padding:8px 10px;border:1px solid #b8c9bd;border-radius:8px;background:#fff;color:#1b2b20;font:inherit}'
-   +'.fm-map button.on{background:#2e7d32;color:#fff}.fm-map .canvas{flex:1;min-height:0;direction:ltr}.fm-map .info{padding:8px;font-size:14px}.fm-map .leaflet-popup-content{direction:rtl;text-align:right}';
+   +'.fm-map button.on{background:#2e7d32;color:#fff}.fm-map .canvas{flex:1;min-height:0;direction:ltr}.fm-map .info{padding:8px;font-size:14px}.fm-map .leaflet-popup-content{direction:rtl;text-align:right}'
+   +'.fm-map .legend{display:flex;flex-wrap:wrap;gap:10px;padding:4px 8px;font-size:12px}.fm-map .legend i{display:inline-block;width:14px;height:14px;border-radius:3px;margin-inline-end:4px;vertical-align:middle}'
+   +'.fm-map .list{max-height:24vh;overflow:auto;padding:0 8px}.fm-map .list button{display:flex;justify-content:space-between;gap:8px;width:100%;margin-bottom:4px;text-align:right}.fm-map .list b{color:#c62828}'
+   +'.fm-zone{background:#c62828;color:#fff;border:2px solid #fff;border-radius:50%;text-align:center;line-height:22px;font-weight:700}';
   document.head.appendChild(style);
 
   function health(plot){
@@ -50,6 +157,8 @@
       +row('آخر معاينة',v.date?`${v.date} (منذ ${h.age} يوم)`:'لا توجد')+row('الآفات',v.pests)+row('المشاكل',v.problems)+row('التوصيات',v.recommendations)+row('الزيارة القادمة',v.next_date)
       +[['رمز القطعة',p.plot_code],['البلدية',p.commune],['تاريخ الزرع',p.sowing_date],['نوعية البذور',p.seed_quality],['الجيل',p.seed_generation],['كثافة البذور',p.seed_dose_per_ha],['طريقة الزراعة',p.sowing_method],['التربة',p.soil_type],['السقي',p.irrigation_source],['الاستغلال',p.ownership],['ملاحظات',p.notes]].map(([a,b])=>row(a,b)).join('')+`<br><button type="button" class="btn" data-plot-card="${esc(p.id)}">📚 البطاقة الكاملة</button>`
       +`<br><button type="button" class="btn" data-save-circle="${esc(p.id)}">⭕ اعتماد حدود المحور الدائرية</button>`
+      +`<br><button type="button" class="btn" data-indices="${esc(p.id)}">🎨 إظهار ألوان المؤشرات ومناطق المشاكل</button>`
+      +`<br><button type="button" class="btn" data-compare="${esc(p.id)}">📅 مقارنة بين تاريخين</button>`
       +`<br><button type="button" class="btn" data-satellite-analyze="${esc(p.id)}">🛰️ تحليل حالة النبات بالأقمار الصناعية</button>`
       +`<br><b>إحداثيات GPS:</b> ${Number(p.gps_lat).toFixed(7)}, ${Number(p.gps_lng).toFixed(7)}`
       +`<br><a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(Number(p.gps_lat)+','+Number(p.gps_lng))}" target="_blank" rel="noopener">📍 عرض النقطة نفسها على Google Maps</a>`
@@ -66,14 +175,102 @@
     box.innerHTML=`<div class="bar"><button type="button" data-a="close">✕ إغلاق</button><button type="button" data-a="me">📍 موقعي</button>
       ${picking?'<button type="button" data-a="ok">✔ تأكيد الموقع</button>':`<select data-a="filter"><option value="">كل القطع</option><option value="سيء">🔴 حالة سيئة</option><option value="متوسط">🟠 متوسطة</option><option value="جيد">🟢 جيدة</option><option value="overdue">⏰ بدون معاينة منذ ${OVERDUE_DAYS} يوماً</option></select>`}
       ${canPlace?'<select data-a="place"><option value="">تحديد/تغيير موقع قطعة…</option></select>':''}</div>
-      <div class="canvas"></div><div class="info">${picking?'اضغط على الخريطة لوضع موقع القطعة.':'اضغط على قطعة لعرض حالتها، أو على أي مكان لمعرفة أقرب قطعة.'}</div>`;
+      ${picking?'':`<div class="bar"><select data-a="layer"><option value="">ألوان المعاينة الميدانية</option>${Object.entries(INDICES).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('')}</select><button type="button" data-a="refresh">🛰️ تحديث المؤشرات</button><label><input type="checkbox" data-a="auto"> فتح الخريطة عند التشغيل</label></div><div class="legend"></div>`}
+      <div class="canvas"></div>${picking?'':'<div class="list"></div>'}<div class="info">${picking?'اضغط على الخريطة لوضع موقع القطعة.':'اضغط على قطعة لعرض حالتها، أو على أي مكان لمعرفة أقرب قطعة.'}</div>`;
     document.body.appendChild(box);
     const info=box.querySelector('.info'),q=a=>box.querySelector(`[data-a="${a}"]`);
     const map=L.map(box.querySelector('.canvas')).setView(ALGERIA,6);
     const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'}).addTo(map);
     const streets=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
     L.control.layers({'قمر صناعي':satellite,'خريطة':streets}).addTo(map);
+    map.createPane('fmIndex').style.zIndex=350;
     const markers=L.layerGroup().addTo(map);
+    let drawId=0;
+    if(!picking){
+      q('layer').value=Object.keys(INDICES).find(k=>k===read('farm_map_layer'))||(read('farm_map_layer')===''?'':'ndvi');
+      q('auto').checked=read(AUTO_KEY)!=='0';q('auto').onchange=()=>write(AUTO_KEY,q('auto').checked?'1':'0');
+    }
+    const visiblePlots=()=>get('land_plots').filter(hasGps).filter(p=>plotInRegion(p,region.value)).filter(p=>{const f=q('filter')?.value||'',h=health(p);return f==='overdue'?h.overdue:!f||h.status===f;});
+    function legend(key){
+      const el=box.querySelector('.legend');if(!el)return;
+      const chip=(color,text)=>`<span><i style="background:${color}"></i>${text}</span>`;
+      if(!key){el.innerHTML=Object.entries(COLORS).map(([k,c])=>chip(c,k==='none'?'غير محددة':k)).join('');return;}
+      const b=INDICES[key].breaks;
+      el.innerHTML=RAMP.map((c,i)=>chip(c,i===0?`أقل من ${b[0]}`:i===4?`${b[3]} فأكثر`:`${b[i-1]} – ${b[i]}`)).join('')+'<span>الأرقام الحمراء = مناطق تحتاج معاينة (القيم المنخفضة طبيعية عند الزرع والإنبات)</span>';
+    }
+    async function paintIndices(plots,key,id){
+      const list=box.querySelector('.list');list.innerHTML='';
+      if(!key)return;
+      const rows=[];
+      for(const p of plots){
+        const d=saved(p);if(!d)continue;
+        let r;try{await decode(d);r=analyzeGrid(d,key,stageOf(p,d.date));}catch(e){continue;}
+        if(id!==drawId||!box.isConnected)return;
+        if(!r)continue;
+        const bounds=[[d.bbox[1],d.bbox[0]],[d.bbox[3],d.bbox[2]]];
+        L.imageOverlay(colorImage(d,key,r.values),bounds,{pane:'fmIndex',opacity:.82}).addTo(markers);
+        r.zones.slice(0,5).forEach((z,i)=>L.marker([z.lat,z.lng],{icon:L.divIcon({className:'fm-zone',html:String(i+1),iconSize:[26,26]})})
+          .bindPopup(`<b>${esc(name(p))} — منطقة ${i+1}</b><br>الجهة: ${z.side}<br>المساحة التقريبية: ${z.areaHa.toFixed(2)} هكتار<br>متوسط ${key.toUpperCase()}: ${z.mean.toFixed(2)} (وسيط القطعة ${r.median.toFixed(2)})<br>تاريخ الصورة: ${d.date}<br><button type="button" class="btn" data-visit="${esc(p.id)}" data-note="${esc(`منطقة ضعيفة (${key.toUpperCase()} ${z.mean.toFixed(2)}، صورة ${d.date}) جهة ${z.side}، حوالي ${z.areaHa.toFixed(2)} هكتار، الإحداثيات ${z.lat.toFixed(6)}, ${z.lng.toFixed(6)}`)}">📝 تسجيل معاينة لهذه المنطقة</button><br><a href="https://www.google.com/maps/dir/?api=1&destination=${z.lat},${z.lng}" target="_blank" rel="noopener">🧭 الطريق إلى المنطقة</a>`).addTo(markers));
+        rows.push({p,r,d,bounds});
+      }
+      rows.sort((a,b)=>b.r.badPercent-a.r.badPercent).forEach(x=>{
+        const b=document.createElement('button');b.type='button';
+        b.innerHTML=`<span>${esc(name(x.p))} — صورة ${esc(x.d.date)}</span><span>وسيط ${x.r.median.toFixed(2)} | ${esc(stageOf(x.p,x.d.date)||'مرحلة غير محددة')} | <b>${x.r.badPercent}% ضعيف</b> | ${x.r.zones.length} منطقة</span>`;
+        b.onclick=()=>map.fitBounds(x.bounds,{maxZoom:18});list.appendChild(b);
+      });
+      const missing=plots.length-rows.length;
+      info.textContent=missing?`${missing} قطعة بدون صورة مؤشرات. اضغط «تحديث المؤشرات».`:'القطع مرتبة حسب أولوية المعاينة.';
+    }
+    function recordVisit(id,note){
+      const p=get('land_plots').find(x=>String(x.id)===id);if(!p)return;
+      if(!(currentRole==='admin'||canDoAction('field_visits','create'))){alert('لا تملك صلاحية إضافة زيارة.');return;}
+      close();window.farmOpenSection?window.farmOpenSection('field_visits'):(active='field_visits',render());
+      setTimeout(()=>{
+        const form=[...document.querySelectorAll('#view form')].find(f=>f.elements.farmer&&f.elements.plot_code&&f.elements.stage);
+        if(!form){alert(note);return;}
+        const set=(field,value)=>{const el=form.elements[field];if(!el)return;el.value=value;el.dispatchEvent(new Event('change'));};
+        set('farmer',p.farmer||'');set('plot_code',String(p.id));set('date',localToday());set('problems',note);
+        if(!form.elements.farmer.value)alert('فلاح هذه القطعة غير موجود في قائمة الفلاحين: اختره يدوياً.');
+        form.scrollIntoView({block:'start'});
+      },60);
+    }
+    async function comparePlot(p,from,to){
+      const list=history(p),el=box.querySelector('.list'),key=q('layer').value||'ndvi';
+      if(!list.length){await refresh([p]);if(saved(p))comparePlot(p);return;}
+      const old=list.find(d=>d.date===from)||list[list.length-2]||list[0],now=list.find(d=>d.date===to)||list[list.length-1];
+      drawId++;markers.clearLayers();q('layer').value=key;
+      const options=sel=>list.map(d=>`<option ${d===sel?'selected':''}>${d.date}</option>`).join('');
+      el.innerHTML=`<p><b></b> — من <select class="from">${options(old)}</select> إلى <select class="to">${options(now)}</select> <button type="button" class="older">⬇ جلب صورة أقدم</button> <button type="button" class="back">✕ إنهاء المقارنة</button></p>`;
+      el.querySelector('b').textContent=name(p);
+      el.querySelectorAll('select').forEach(x=>x.onchange=()=>comparePlot(p,el.querySelector('.from').value,el.querySelector('.to').value));
+      el.querySelector('.back').onclick=()=>draw(true);
+      el.querySelector('.older').onclick=async e=>{e.target.disabled=true;info.textContent='⏳ جارٍ جلب صورة أقدم...';
+        try{const before=new Date(Date.parse(list[0].date)-9*86400000).toISOString().slice(0,10);const d=await fetchIndices(p,before);if(box.isConnected)comparePlot(p,d.date,now.date);}
+        catch(err){info.textContent=err.message||String(err);e.target.disabled=false;}};
+      const legendEl=box.querySelector('.legend');
+      legendEl.innerHTML=[['#c62828','تراجع قوي'],['#ef6c00','تراجع خفيف'],['#cfd8dc','مستقر'],['#7cb342','تحسن خفيف'],['#1b5e20','تحسن واضح']].map(([c,t])=>`<span><i style="background:${c}"></i>${t}</span>`).join('');
+      const bounds=[[now.bbox[1],now.bbox[0]],[now.bbox[3],now.bbox[2]]];map.fitBounds(bounds,{maxZoom:18});
+      if(old===now){info.textContent='توجد صورة واحدة فقط. اضغط «جلب صورة أقدم».';return;}
+      const id=drawId;await decode(old);await decode(now);if(id!==drawId||!box.isConnected)return;
+      const c=compareGrids(old,now,key);if(!c){info.textContent='لا توجد مساحة صافية مشتركة بين الصورتين.';return;}
+      const colors=['#c62828','#ef6c00','#cfd8dc','#7cb342','#1b5e20'].map(h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)));
+      const canvas=document.createElement('canvas');canvas.width=now.width;canvas.height=now.height;const g=canvas.getContext('2d'),out=g.createImageData(now.width,now.height);
+      c.diff.forEach((v,i)=>{if(v===null)return;out.data.set([...colors[v<-.1?0:v<-.05?1:v<=.05?2:v<=.1?3:4],255],i*4);});g.putImageData(out,0,0);
+      const big=document.createElement('canvas');big.width=now.width*8;big.height=now.height*8;const bg=big.getContext('2d');bg.imageSmoothingEnabled=false;bg.drawImage(canvas,0,0,big.width,big.height);
+      L.imageOverlay(big.toDataURL(),bounds,{pane:'fmIndex',opacity:.82}).addTo(markers);
+      info.textContent=`${key.toUpperCase()}: تغير الوسيط ${c.median>0?'+':''}${c.median.toFixed(2)} | تراجع ${c.down}% من المساحة | تحسن ${c.up}%`;
+    }
+    async function refresh(plots){
+      const button=q('refresh');button.disabled=true;let done=0;const errors=[];
+      for(const p of plots){
+        info.textContent=`⏳ ${done+errors.length+1}/${plots.length}: ${name(p)}`;
+        try{await fetchIndices(p);done++;}catch(e){errors.push(`${name(p)}: ${e.message||e}`);if(/diagnosis-worker|تسجيل الدخول|OAuth/.test(e.message))break;}
+        if(!box.isConnected)return;
+      }
+      if(!q('layer').value)q('layer').value='ndvi';
+      button.disabled=false;draw(false);
+      if(errors.length)alert(`تم تحديث ${done} قطعة.\n${errors.slice(0,5).join('\n')}`);
+    }
     let picked=null,pickMarker=null,accuracy='';
     const close=()=>{map.remove();box.remove();};
     const setPick=(lat,lng,acc)=>{picked=[lat,lng];accuracy=acc;if(pickMarker)pickMarker.setLatLng(picked);else pickMarker=L.circleMarker(picked,{radius:10,color:'#1565c0',fillOpacity:.8}).addTo(map);info.textContent=`الموقع المختار: ${lat.toFixed(6)}, ${lng.toFixed(6)}`;};
@@ -82,16 +279,19 @@
     if(!picking){box.querySelector('.bar').append(region);region.onchange=()=>draw(true);farmMapTools(map,box,info);}
     function draw(fit){
       markers.clearLayers();
+      const key=q('layer')?.value||'',shown=visiblePlots(),id=++drawId;
+      legend(key);
       const filter=q('filter')?.value||'',points=[];
       get('land_plots').filter(hasGps).filter(p=>plotInRegion(p,region.value)).forEach(p=>{
         const h=health(p);
         if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
         points.push(pos(p));
-        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:.06}).addTo(markers);
+        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:key&&saved(p)?0:.35,bubblingMouseEvents:true}).bindTooltip(esc(name(p)),{sticky:true}).bindPopup(popup(p)).addTo(markers);
         L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).addTo(markers);
       });
       if(fit&&points.length)if(points.length===1)map.setView(points[0],18);else if(points.length>1)map.fitBounds(points,{padding:[30,30],maxZoom:18});
       if(!picking&&!points.length)info.textContent='لا توجد قطع بإحداثيات GPS ضمن هذا العرض. استعمل «تحديد/تغيير موقع قطعة».';
+      if(!picking)paintIndices(shown,key,id);
     }
 
     if(canPlace)get('land_plots').forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=`${hasGps(p)?'✔':'✖'} ${name(p)} — ${p.farmer||''}`;q('place').appendChild(o);});
@@ -108,7 +308,14 @@
     }
 
     map.on('popupopen',e=>{
+      if(map._fmMeasuring||picking||q('place')?.value){map.closePopup();return;}
       const root=e.popup.getElement();if(!root)return;
+      const visit=root.querySelector('[data-visit]');
+      if(visit)visit.onclick=()=>recordVisit(visit.dataset.visit,visit.dataset.note);
+      const compare=root.querySelector('[data-compare]');
+      if(compare)compare.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===compare.dataset.compare);if(p){map.closePopup();comparePlot(p);}};
+      const indices=root.querySelector('[data-indices]');
+      if(indices)indices.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===indices.dataset.indices);if(p){map.closePopup();refresh([p]);}};
       const card=root.querySelector('[data-plot-card]');
       if(card)card.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===card.dataset.plotCard);if(p){close();showPlotCard(p.id);}};
       const saveCircle=root.querySelector('[data-save-circle]');
@@ -194,6 +401,14 @@
       },()=>{info.textContent='تعذر تحديد الموقع. فعّل GPS واسمح للتطبيق بالوصول إلى الموقع.';},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
     };
     if(q('filter'))q('filter').onchange=()=>draw(true);
+    if(!picking){
+      q('layer').onchange=()=>{write('farm_map_layer',q('layer').value);draw(false);};
+      q('refresh').onclick=()=>{
+        const plots=visiblePlots().filter(boundaryOf).sort((a,b)=>String(saved(a)?.date||'').localeCompare(String(saved(b)?.date||''))).slice(0,20);
+        if(!plots.length){info.textContent='لا توجد قطع لها حدود في هذا العرض.';return;}
+        if(confirm(`جلب صور الأقمار الصناعية لـ ${plots.length} قطعة؟`))refresh(plots);
+      };
+    }
     if(q('ok'))q('ok').onclick=()=>{if(options.polygon){if(corners.length<3){info.textContent='حدد ثلاثة أركان على الأقل.';return;}options.polygon(corners,circleArea??polygonHectares(corners));close();return;}if(!picked){info.textContent='اختر موقعاً أولاً.';return;}options.pick(picked[0],picked[1],accuracy);close();};
     draw(true);
     if(picking&&options.current){setPick(options.current[0],options.current[1],'');map.setView(options.current,16);}
@@ -201,8 +416,16 @@
   window.openFarmMap=openMap;
 
   function button(id,text,onClick){const b=document.createElement('button');b.type='button';b.id=id;b.className='btn light';b.textContent=text;b.onclick=onClick;return b;}
+  let autoDone=false;
+  function autoOpen(){
+    if(autoDone||currentRole==='blocked'||!companyUid)return;
+    if(active!=='dashboard'&&active!=='worker_home'){autoDone=true;return;}
+    if(read(AUTO_KEY)==='0'||!window.L||!canSee('land_plots')||document.querySelector('.fm-map')||!get('land_plots').some(hasGps))return;
+    autoDone=true;openMap();
+  }
   function inject(){
     const view=$id('view');if(!view)return;
+    autoOpen();
     if((active==='land_plots'||active==='dashboard')&&canSee('land_plots')&&!$id('openFarmMapBtn')){
       const b=button('openFarmMapBtn','🗺️ خريطة المزارع والصحة النباتية',()=>openMap());b.style.margin='0 0 12px';view.prepend(b);
     }
