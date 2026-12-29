@@ -17,6 +17,7 @@ if (!app.requestSingleInstanceLock()) {
     return shell.openExternal(url).then(() => true);
   });
 
+  app.on('web-contents-created', (_e, contents) => contents.on('context-menu', (_ev, p) => { if (p.isEditable) Menu.buildFromTemplate([{ role: 'cut', label: 'قص' }, { role: 'copy', label: 'نسخ' }, { role: 'paste', label: 'لصق' }, { role: 'selectAll', label: 'تحديد الكل' }]).popup(); }));
   ipcMain.on('farm:refocus', () => { if (win && win.isFocused()) { win.blur(); win.focus(); win.webContents.focus(); } });
 
   app.whenReady().then(async () => {
