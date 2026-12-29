@@ -1,6 +1,6 @@
 {
   "name": "farm-manager-dz",
-  "version": "1.4.4",
+  "version": "1.6.0",
   "description": "التسيير الفلاحي",
   "private": true,
   "scripts": {
