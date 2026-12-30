@@ -1,395 +1,342 @@
+/* Farm Manager DZ — Spark-compatible central administration gateway.
+ * All privileged Firestore access is server-side. Never expose the service-account key.
+ */
 const FIREBASE_CERTS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-let cachedKeys = null;
-let cachedKeysUntil = 0;
+let firebaseKeysCache = null, firebaseKeysExpiry = 0;
+let googleAccessToken = null, googleAccessExpiry = 0, googleAccessEmail = '';
+const encoder = new TextEncoder();
 
 function json(data, status = 200, headers = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers }
-  });
+  return new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers } });
 }
-function allowedOrigins(env) {
-  return String(env.ALLOWED_ORIGINS || '')
-    .split(',').map(x => x.trim()).filter(Boolean);
-}
-// Keep production origins explicit, while allowing local development ports consistently
-// with the central worker. The opaque file:// origin ('null') is never trusted.
+function origins(env) { return String(env.ALLOWED_ORIGINS || '').split(',').map(x => x.trim()).filter(Boolean); }
+// أصول التطوير المحلية: localhost / 127.0.0.1 على أي منفذ (http أو https). لا يُسمح بالأصل "null" إطلاقاً.
 const LOCAL_DEV_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 function isAllowedOrigin(origin, env) {
   if (!origin || origin === 'null') return false;
-  if (allowedOrigins(env).includes(origin)) return true;
+  if (origins(env).includes(origin)) return true;
   return String(env.ALLOW_LOCALHOST_DEV || 'true').toLowerCase() !== 'false' && LOCAL_DEV_ORIGIN.test(origin);
 }
-function corsHeaders(request, env) {
+// ترويسات CORS تُضاف إلى كل استجابة (نجاح، خطأ، preflight). Allow-Origin لا يُضاف إلا لأصل موثوق، ولا يُستعمل "*" أبداً.
+function cors(request, env) {
   const origin = request.headers.get('Origin') || '';
   const headers = {
-    'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-    'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-    'Access-Control-Max-Age': '86400',
-    'Vary': 'Origin'
+    'Vary': 'Origin',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    'Access-Control-Max-Age': '86400'
   };
   if (isAllowedOrigin(origin, env)) headers['Access-Control-Allow-Origin'] = origin;
   return headers;
 }
-function b64urlToBytes(value) {
-  const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
-  const padded = normalized + '='.repeat((4 - normalized.length % 4) % 4);
-  const raw = atob(padded);
-  return Uint8Array.from(raw, c => c.charCodeAt(0));
+// خطأ إعداد/تحقق آمن: الرسالة ثابتة ولا تتضمن أبداً أي جزء من المفتاح أو الرمز.
+function safeError(message, status, code) { const e = new Error(message); e.status = status; e.code = code; return e; }
+// Base64 العادي (A-Z a-z 0-9 + /) مع حشو "=" اختياري. يُستعمل لمفتاح PEM (Google Service Account) فقط.
+function base64Bytes(value) {
+  let s = String(value || '').replace(/=+$/, '');
+  if (!s || !/^[A-Za-z0-9+/]+$/.test(s) || s.length % 4 === 1) throw new Error('INVALID_BASE64');
+  s += '='.repeat((4 - s.length % 4) % 4);
+  const raw = atob(s);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
 }
-function decodeJwtPart(value) {
-  return JSON.parse(new TextDecoder().decode(b64urlToBytes(value)));
+// Base64URL (A-Z a-z 0-9 - _ بلا حشو). يُستعمل لأجزاء Firebase JWT فقط، ولا يقبل + أو /.
+function b64urlBytes(value) {
+  const s = String(value || '').replace(/=+$/, '');
+  if (!s || !/^[A-Za-z0-9_-]+$/.test(s) || s.length % 4 === 1) throw new Error('INVALID_BASE64URL');
+  return base64Bytes(s.replace(/-/g, '+').replace(/_/g, '/'));
 }
-async function firebasePublicKeys(forceRefresh = false) {
-  const now = Date.now();
-  if (!forceRefresh && cachedKeys && now < cachedKeysUntil) return cachedKeys;
-  const response = await fetch(FIREBASE_CERTS_URL, { cf: { cacheTtl: 300, cacheEverything: true } });
-  if (!response.ok) throw new Error('تعذر التحقق من جلسة Firebase حالياً.');
-  const data = await response.json();
-  const cacheControl = response.headers.get('Cache-Control') || '';
-  const maxAge = Number((cacheControl.match(/max-age=(\d+)/) || [])[1] || 300);
-  cachedKeys = data.keys || [];
-  cachedKeysUntil = now + Math.max(60, maxAge) * 1000;
-  return cachedKeys;
+function b64url(value) {
+  const bytes = typeof value === 'string' ? encoder.encode(value) : new Uint8Array(value);
+  let raw = ''; for (const b of bytes) raw += String.fromCharCode(b);
+  return btoa(raw).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+}
+function decodePart(value) {
+  try { const v = JSON.parse(new TextDecoder().decode(b64urlBytes(value))); if (v && typeof v === 'object' && !Array.isArray(v)) return v; }
+  catch (_) {}
+  throw safeError('رمز Firebase غير صالح.', 401, 'INVALID_ID_TOKEN');
+}
+async function firebaseKeys(forceRefresh = false) {
+  if (!forceRefresh && firebaseKeysCache && Date.now() < firebaseKeysExpiry) return firebaseKeysCache;
+  const r = await fetch(FIREBASE_CERTS_URL);
+  if (!r.ok) throw new Error('تعذر تحميل مفاتيح التحقق من Firebase.');
+  const body = await r.json();
+  firebaseKeysCache = body.keys || [];
+  const maxAge = Number((r.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] || 300);
+  firebaseKeysExpiry = Date.now() + Math.max(60, maxAge) * 1000;
+  return firebaseKeysCache;
 }
 async function verifyFirebaseToken(request, env) {
-  const header = request.headers.get('Authorization') || '';
-  const match = header.match(/^Bearer\s+(.+)$/i);
-  if (!match) throw new Error('انتهت جلسة الدخول. سجّل الدخول مجدداً.');
-  const token = match[1].trim();
-  const parts = token.split('.');
-  if (parts.length !== 3) throw new Error('رمز الدخول غير صالح.');
-  const jwtHeader = decodeJwtPart(parts[0]);
-  const claims = decodeJwtPart(parts[1]);
-  if (jwtHeader.alg !== 'RS256' || !jwtHeader.kid) throw new Error('نوع رمز الدخول غير مدعوم.');
-  const projectId = env.FIREBASE_PROJECT_ID;
-  const now = Math.floor(Date.now() / 1000);
-  if (!projectId || claims.aud !== projectId || claims.iss !== `https://securetoken.google.com/${projectId}` ||
-      !claims.sub || claims.sub.length > 128 || !claims.exp || claims.exp <= now ||
-      !claims.iat || claims.iat > now + 60 || !claims.auth_time || claims.auth_time > now + 60) {
-    throw new Error('جلسة Firebase غير صالحة أو منتهية. سجّل الدخول مجدداً.');
-  }
-  let jwk = (await firebasePublicKeys()).find(key => key.kid === jwtHeader.kid);
-  // Firebase may rotate signing keys before the cached key set expires. Refresh once on a miss.
-  if (!jwk) jwk = (await firebasePublicKeys(true)).find(key => key.kid === jwtHeader.kid);
-  if (!jwk) throw new Error('تعذر التحقق من هوية المستخدم. أعد تسجيل الدخول وحاول مجدداً.');
-  const publicKey = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
-  const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', publicKey, b64urlToBytes(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
-  if (!valid) throw new Error('تعذر التحقق من توقيع جلسة الدخول.');
+  const match = (request.headers.get('Authorization') || '').match(/^Bearer\s+(.+)$/i);
+  if (!match) throw safeError('انتهت جلسة الدخول. سجّل الدخول مجدداً.', 401, 'MISSING_ID_TOKEN');
+  const token = match[1].trim(), parts = token.split('.');
+  if (parts.length !== 3 || parts.some(p => !p)) throw safeError('رمز Firebase غير صالح.', 401, 'INVALID_ID_TOKEN');
+  const header = decodePart(parts[0]), claims = decodePart(parts[1]);
+  const now = Math.floor(Date.now() / 1000), project = env.FIREBASE_PROJECT_ID;
+  if (!project) throw safeError('معرّف مشروع Firebase غير مضبوط في Worker.', 500, 'MISSING_PROJECT_ID');
+  if (header.alg !== 'RS256' || !header.kid || typeof claims.sub !== 'string' || claims.aud !== project || claims.iss !== `https://securetoken.google.com/${project}` || !claims.sub || claims.sub.length > 128 || !claims.exp || claims.exp <= now || !claims.iat || claims.iat > now + 60 || !claims.auth_time || claims.auth_time > now + 60) throw safeError('جلسة Firebase غير صالحة أو منتهية.', 401, 'INVALID_ID_TOKEN');
+  let jwk = (await firebaseKeys()).find(k => k.kid === header.kid);
+  if (!jwk) jwk = (await firebaseKeys(true)).find(k => k.kid === header.kid);
+  if (!jwk) throw safeError('تعذر التحقق من هوية الحساب.', 401, 'UNKNOWN_SIGNING_KEY');
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  let valid = false;
+  try { valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(parts[2]), encoder.encode(`${parts[0]}.${parts[1]}`)); } catch (_) { valid = false; }
+  if (!valid) throw safeError('توقيع جلسة Firebase غير صحيح.', 401, 'INVALID_ID_TOKEN_SIGNATURE');
   return { uid: claims.sub, email: claims.email || '' };
 }
-async function verifyCompanyDiagnosisAccess(request, env, identity, purpose = 'diagnosis') {
-  const projectId = env.FIREBASE_PROJECT_ID;
-  const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  const emailId = String(identity.email || '').trim().toLowerCase();
-  const candidates = [identity.uid, encodeURIComponent(emailId), emailId].filter(Boolean);
-  for (const documentId of [...new Set(candidates)]) {
-    const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/team_directory/${encodeURIComponent(documentId)}`;
-    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-    // A missing UID-keyed directory document is commonly denied by Firestore Rules.
-    // Match the app's own lookup behavior: continue to the email-keyed membership document.
-    if (response.status === 404 || response.status === 403) continue;
-    if (!response.ok) throw new Error('تعذر التحقق من عضوية الشركة في Firestore.');
-    const doc = await response.json();
-    const fields = doc.fields || {};
-    const value = key => fields[key]?.stringValue ?? '';
-    const uid = value('uid'), ownerUid = value('ownerUid'), role = value('role');
-    const permissions = fields.permissions?.arrayValue?.values || [];
-    const permissionNames = permissions.map(x => x.stringValue || '').filter(Boolean);
-    if (uid !== identity.uid || !ownerUid || !role) continue;
-    // The app stores UI section permissions in team_directory for preset and custom roles.
-    // Custom role IDs are dynamic, so authorization must be permission-based, not role-name-based.
-    if (fields.active?.booleanValue === false) return { allowed: false, ownerUid, role };
-    const isAdmin = ['admin','مسؤول','مدير','مدير الشركة'].includes(String(role).trim());
-    const allowedPermissions = purpose === 'satellite' ? ['all','land_plots','field_visits','engineer_space'] : ['all','field_visits','engineer_space'];
-    const allowed = isAdmin || permissionNames.some(x => allowedPermissions.includes(x));
-    return { allowed, ownerUid, role };
+// يحوّل سر GCP_SERVICE_ACCOUNT_PRIVATE_KEY إلى بايتات PKCS#8 (DER). يقبل:
+//  - أسطراً فعلية، أو "\n" نصية (حتى المضاعفة "\\n")، أو CRLF، أو مفتاحاً في سطر واحد؛
+//  - علامات اقتباس محيطة، أو لصق ملف JSON الخاص بحساب الخدمة كاملاً (يُستخرج منه private_key).
+// الأخطاء ثابتة الرسالة ولا تتضمن أي جزء من المفتاح.
+function pemBytes(pem, meta) {
+  const bad = (msg, code) => safeError(msg, 500, code);
+  let s = String(pem == null ? '' : pem).replace(/^\uFEFF/, '').trim();
+  if (!s) throw bad('سر GCP_SERVICE_ACCOUNT_PRIVATE_KEY فارغ.', 'EMPTY_PRIVATE_KEY');
+  if (s[0] === '{') {
+    let parsed = null;
+    try { parsed = JSON.parse(s); } catch (_) {}
+    if (!parsed || typeof parsed.private_key !== 'string') throw bad('سر GCP_SERVICE_ACCOUNT_PRIVATE_KEY يبدو JSON لكنه لا يحتوي الحقل private_key.', 'INVALID_PRIVATE_KEY_FORMAT');
+    s = parsed.private_key.trim();
+    if (meta && typeof parsed.client_email === 'string') meta.clientEmail = parsed.client_email;
+  } else if (s.length > 1 && (s[0] === '"' || s[0] === "'") && s[s.length - 1] === s[0]) {
+    let inner = s.slice(1, -1);
+    if (s[0] === '"') { try { const p = JSON.parse(s); if (typeof p === 'string') inner = p; } catch (_) {} }
+    s = inner.trim();
   }
-  // Legacy company owner: the app accepts an owner whose own users/{uid} profile has an admin role
-  // when no team_directory document exists. Mirror that rule here so the owner is not rejected.
+  // أي شرطة مائلة عكسية لا يمكن أن تكون جزءاً من Base64؛ فهي بقايا "\n" أو "\r" نصية (بأي عدد من الشرطات).
+  s = s.replace(/\\+[rn]/g, '\n');
+  const m = s.match(/-----BEGIN ([A-Z ]+)-----([\s\S]*?)-----END \1-----/);
+  let body = s;
+  if (m) {
+    if (m[1] === 'RSA PRIVATE KEY') throw bad('المفتاح بصيغة PKCS#1 (RSA PRIVATE KEY). المطلوب مفتاح حساب الخدمة بصيغة PKCS#8 (BEGIN PRIVATE KEY) كما في ملف JSON من Google.', 'UNSUPPORTED_PRIVATE_KEY_FORMAT');
+    if (m[1] !== 'PRIVATE KEY') throw bad('صيغة المفتاح الخاص غير مدعومة. المطلوب BEGIN PRIVATE KEY (PKCS#8).', 'UNSUPPORTED_PRIVATE_KEY_FORMAT');
+    body = m[2];
+  } else if (/-----/.test(s)) {
+    throw bad('ترويسة المفتاح الخاص غير مكتملة. الصق المفتاح كاملاً من BEGIN PRIVATE KEY إلى END PRIVATE KEY.', 'INVALID_PRIVATE_KEY_FORMAT');
+  }
+  body = body.replace(/\s+/g, '');
+  try { return base64Bytes(body); }
+  catch (_) { throw bad('تعذر قراءة المفتاح الخاص: يحتوي محارف غير صالحة لـ Base64 أو مقطوع. أعد لصق قيمة private_key كاملة في سر GCP_SERVICE_ACCOUNT_PRIVATE_KEY.', 'INVALID_PRIVATE_KEY_BASE64'); }
+}
+// إرشاد عملي حسب سبب الرفض (نصوص ثابتة فقط).
+function oauthHint(error, description) {
+  const d = String(description || '').toLowerCase();
+  if (error === 'invalid_grant' && /signature/.test(d)) return 'التوقيع لا يطابق البريد: المفتاح الخاص ليس لحساب الخدمة المذكور في GCP_SERVICE_ACCOUNT_EMAIL، أو تم حذف/تعطيل هذا المفتاح. أنشئ مفتاحاً جديداً للحساب نفسه وحدّث السرّين معاً.';
+  if (error === 'invalid_grant' && /not found|account/.test(d)) return 'حساب الخدمة غير موجود أو محذوف أو معطّل في مشروع Google Cloud.';
+  if (error === 'invalid_grant') return 'تحقق من أن البريد والمفتاح من ملف JSON نفسه ومن أن المفتاح غير محذوف.';
+  if (error === 'invalid_scope') return 'نطاق الصلاحية مرفوض لهذا الحساب.';
+  if (error === 'unauthorized_client' || error === 'access_denied') return 'الحساب غير مخوّل؛ راجع حالة حساب الخدمة وصلاحياته في IAM.';
+  if (error === 'invalid_client') return 'بريد حساب الخدمة غير صحيح.';
+  return 'راجع حالة حساب الخدمة والمفتاح في Google Cloud.';
+}
+// ينظّف بريد حساب الخدمة من علامات الاقتباس والمسافات و"\n" النصية التي تُلصق أحياناً مع السر.
+function cleanServiceEmail(value) {
+  let e = String(value == null ? '' : value).trim();
+  for (let i = 0; i < 2 && e.length > 1 && (e[0] === '"' || e[0] === "'") && e[e.length - 1] === e[0]; i++) e = e.slice(1, -1).trim();
+  e = e.replace(/(\\+[rn])+$/g, '').trim();
+  if (!/^[^\s@\\"']+@[^\s@\\"']+\.[^\s@\\"']+$/.test(e)) throw safeError('سر GCP_SERVICE_ACCOUNT_EMAIL ليس بريداً صالحاً. يجب أن يكون client_email من ملف JSON (مثل name@project.iam.gserviceaccount.com).', 500, 'INVALID_SERVICE_ACCOUNT_EMAIL');
+  return e;
+}
+async function googleToken(env) {
+  if (googleAccessToken && Date.now() < googleAccessExpiry - 60000) return googleAccessToken;
+  if (!env.GCP_SERVICE_ACCOUNT_EMAIL || !env.GCP_SERVICE_ACCOUNT_PRIVATE_KEY) throw safeError('لم يتم إعداد أسرار حساب الخدمة في Cloudflare.', 500, 'MISSING_SERVICE_ACCOUNT_SECRETS');
+  const now = Math.floor(Date.now() / 1000);
+  const meta = {};
+  const keyBytes = pemBytes(env.GCP_SERVICE_ACCOUNT_PRIVATE_KEY, meta);
+  // إذا لُصق ملف JSON كاملاً فبريده (client_email) هو الأصح لهذا المفتاح دائماً؛ وإلا يُستعمل سر البريد بعد تنظيفه.
+  const saEmail = meta.clientEmail ? cleanServiceEmail(meta.clientEmail) : cleanServiceEmail(env.GCP_SERVICE_ACCOUNT_EMAIL);
+  const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const claim = b64url(JSON.stringify({ iss: saEmail, scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/monitoring.read', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
+  const unsigned = `${head}.${claim}`;
+  let signature;
   try {
-    const own = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/users/${encodeURIComponent(identity.uid)}`, { headers: { Authorization: `Bearer ${token}` } });
-    if (own.ok) {
-      const f = (await own.json()).fields || {};
-      const role = String(f.role?.stringValue || '').trim();
-      if (['admin','مسؤول','مدير','مدير الشركة'].includes(role) && f.active?.booleanValue !== false) return { allowed: true, ownerUid: identity.uid, role };
-    }
-  } catch { /* fall through */ }
-  return { allowed: false };
-}
-function cleanText(value, max = 500) {
-  return String(value ?? '').replace(/[<>]/g, '').slice(0, max).trim();
-}
-function satelliteEvalscript() {
-  return `//VERSION=3
-function setup(){return {input:[{bands:["B04","B05","B08","B11","SCL","dataMask"]}],output:[{id:"indices",bands:3,sampleType:"FLOAT32"},{id:"dataMask",bands:1,sampleType:"UINT8"}]};}
-function evaluatePixel(s){const safe=(a,b)=>((a+b)!==0?(a-b)/(a+b):0);return {indices:[safe(s.B08,s.B04),safe(s.B08,s.B11),safe(s.B08,s.B05)],dataMask:[[3,8,9,10,11].includes(s.SCL)?0:s.dataMask]};}`;
-}
-// صورة المؤشرات: R=NDVI و G=NDMI و B=NDRE (المجال -0.2..1 على 0..255)، والشفافية = خارج الحدود أو غيوم.
-function satelliteImageEvalscript() {
-  return `//VERSION=3
-function setup(){return {input:[{bands:["B04","B05","B08","B11","SCL","dataMask"]}],output:{bands:4,sampleType:"UINT8"}};}
-function evaluatePixel(s){const nd=(a,b)=>((a+b)!==0?(a-b)/(a+b):0);const e=v=>Math.round((Math.min(1,Math.max(-0.2,v))+0.2)/1.2*255);const ok=s.dataMask&&![3,8,9,10,11].includes(s.SCL);return [e(nd(s.B08,s.B04)),e(nd(s.B08,s.B11)),e(nd(s.B08,s.B05)),ok?255:0];}`;
-}
-function statMean(interval, output, band = 'B0') {
-  const stats = interval?.outputs?.[output]?.bands?.[band]?.stats;
-  return stats && Number.isFinite(Number(stats.mean)) ? Number(stats.mean) : null;
-}
-async function checkCopernicusCredentials(env) {
-  if (!env.CDSE_CLIENT_ID || !env.CDSE_CLIENT_SECRET) {
-    return { ok: false, configured: false, authenticated: false, message: 'أسرار Copernicus غير مكتملة في Cloudflare.' };
+    const key = await crypto.subtle.importKey('pkcs8', keyBytes, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, encoder.encode(unsigned));
+  } catch (_) { throw safeError('تعذر استعمال المفتاح الخاص لحساب الخدمة (ليس مفتاح RSA PKCS#8 صالحاً). أعد لصق private_key من ملف JSON الأصلي.', 500, 'PRIVATE_KEY_IMPORT_FAILED'); }
+  const assertion = `${unsigned}.${b64url(signature)}`;
+  let response;
+  try { response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }) }); }
+  catch (_) { throw safeError('تعذر الاتصال بخدمة Google OAuth.', 500, 'OAUTH_UNREACHABLE'); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.access_token) {
+    // سبب الرفض من Google (error / error_description) ليس سراً؛ نعرضه منقّحاً. لا نسجل assertion أو المفتاح أو أي توكن.
+    const googleError = String(data.error || 'unknown').replace(/[^a-zA-Z0-9_]/g, '').slice(0, 64) || 'unknown';
+    const googleDescription = String(data.error_description || '').replace(/[\r\n\t]+/g, ' ').replace(/[A-Za-z0-9+/_=-]{40,}/g, '[…]').slice(0, 240);
+    const e = safeError('رفضت Google طلب صلاحية حساب الخدمة (' + googleError + '). ' + oauthHint(googleError, googleDescription), 500, 'OAUTH_REJECTED');
+    e.googleStatus = response.status; e.googleError = googleError; e.googleDescription = googleDescription;
+    throw e;
   }
+  googleAccessEmail = saEmail; googleAccessToken = data.access_token; googleAccessExpiry = Date.now() + Number(data.expires_in || 3600) * 1000;
+  return googleAccessToken;
+}
+function fsDocName(env) { return `projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents`; }
+function fsBase(env) { return `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents`; }
+async function fsRequest(env, path, options = {}) {
+  const token = await googleToken(env);
+  const r = await fetch(`${fsBase(env)}${path}`, { ...options, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...(options.headers || {}) } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    // 401/403 من Google تعني مشكلة في صلاحيات حساب الخدمة (وليست رفضاً للمستخدم)، فلا تُمرَّر كما هي.
+    if (r.status === 401 || r.status === 403) { const e = new Error('رفض Firestore صلاحيات حساب الخدمة. راجع أدوار حساب الخدمة في Google Cloud. حساب الخدمة المستعمل فعلاً: ' + (googleAccessEmail || 'غير معروف')); e.status = 502; e.code = 'FIRESTORE_SERVICE_ACCOUNT_DENIED'; e.serviceAccount = googleAccessEmail; throw e; }
+    const e = new Error(data.error?.message || `Firestore request failed (${r.status})`); e.status = r.status; throw e;
+  }
+  return data;
+}
+function fsString(value) { return { stringValue: String(value) }; }
+function fsTimestamp(date = new Date()) { return { timestampValue: date.toISOString() }; }
+function fieldString(fields, name) { return fields?.[name]?.stringValue || ''; }
+async function requireCentral(identity, env) {
+  // 403 هنا قرار تفويض حقيقي (وليس خطأ Google): نضيف code وuid ليعرف المالك أي وثيقة ينقصها.
+  const deny = (message, code) => { const e = new Error(message); e.status = 403; e.code = code; e.uid = identity.uid; return e; };
+  let doc;
+  try { doc = await fsRequest(env, `/central_admins/${encodeURIComponent(identity.uid)}`); }
+  catch (err) { if (err.status === 404) throw deny('هذا الحساب غير مخوّل للإدارة المركزية (لا توجد وثيقة central_admins لهذا UID).', 'NOT_CENTRAL_ADMIN'); throw err; }
+  if (doc.fields?.active?.booleanValue !== true) throw deny('هذا الحساب غير مخوّل للإدارة المركزية (الحقل active في وثيقة central_admins يجب أن يكون من نوع boolean وقيمته true).', 'CENTRAL_ADMIN_INACTIVE');
+}
+function badRequest(message) { const e = new Error(message); e.status = 400; return e; }
+function clean(value, label, max = 120) {
+  if (typeof value !== 'string') { const e = new Error(`قيمة ${label} غير صالحة.`); e.status = 400; throw e; }
+  const s = value.trim(); if (!s || s.length > max) { const e = new Error(`تحقق من ${label}.`); e.status = 400; throw e; } return s;
+}
+async function createAuthUser(env, { email, password, displayName }) {
+  if (!env.FIREBASE_WEB_API_KEY) throw new Error('مفتاح Firebase Web API غير مضبوط في Worker.');
+  const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, displayName, returnSecureToken: true }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || !d.localId || !d.idToken) {
+    const code = d.error?.message || '';
+    const e = new Error(code.includes('EMAIL_EXISTS') ? 'هذا البريد مرتبط بحساب Firebase موجود.' : code.includes('WEAK_PASSWORD') ? 'كلمة المرور ضعيفة؛ استخدم 10 أحرف على الأقل.' : 'تعذر إنشاء حساب المدير في Firebase Authentication.');
+    e.status = code.includes('EMAIL_EXISTS') ? 409 : 400; throw e;
+  }
+  return { uid: d.localId, idToken: d.idToken };
+}
+async function deleteAuthUser(idToken, env) {
+  try { await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${encodeURIComponent(env.FIREBASE_WEB_API_KEY)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken }) }); } catch (_) {}
+}
+async function createBranch(body, identity, env) {
+  const branchId = clean(body.branchId, 'معرّف الفرع', 48).toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(branchId)) throw badRequest('معرّف الفرع يجب أن يحتوي أحرفاً إنجليزية وأرقاماً وشرطة فقط.');
+  const branchName = clean(body.branchName, 'اسم الفرع', 100);
+  const managerName = clean(body.managerName, 'اسم المدير', 100);
+  const email = clean(body.email, 'البريد الإلكتروني', 254).toLowerCase();
+  const password = clean(body.temporaryPassword, 'كلمة المرور', 128);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 10) throw badRequest('أدخل بريداً صحيحاً وكلمة مرور لا تقل عن 10 أحرف.');
+  try { await fsRequest(env, `/branches/${encodeURIComponent(branchId)}`); const e = new Error('معرّف الفرع مستخدم مسبقاً.'); e.status = 409; throw e; }
+  catch (e) { if (e.status !== 404) throw e; }
+  const auth = await createAuthUser(env, { email, password, displayName: managerName });
+  const now = fsTimestamp();
+  const writes = [
+    { update: { name: `${fsDocName(env)}/branches/${branchId}`, fields: { branchId: fsString(branchId), name: fsString(branchName), managerUid: fsString(auth.uid), status: fsString('active'), createdBy: fsString(identity.uid), createdAt: now } }, currentDocument: { exists: false } },
+    { update: { name: `${fsDocName(env)}/users/${auth.uid}`, fields: { role: fsString('admin'), name: fsString(managerName), email: fsString(email), branchId: fsString(branchId), branchName: fsString(branchName), createdAt: now } }, currentDocument: { exists: false } },
+    { update: { name: `${fsDocName(env)}/team_directory/${auth.uid}`, fields: { uid: fsString(auth.uid), ownerUid: fsString(auth.uid), role: fsString('admin'), permissions: { arrayValue: { values: [fsString('all')] } }, email: fsString(email), name: fsString(managerName), branchId: fsString(branchId) } }, currentDocument: { exists: false } }
+  ];
   try {
-    const response = await fetch('https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'client_credentials',
-        client_id: env.CDSE_CLIENT_ID,
-        client_secret: env.CDSE_CLIENT_SECRET
-      }),
-      signal: AbortSignal.timeout(12000)
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.access_token) {
-      return {
-        ok: false, configured: true, authenticated: false,
-        providerStatus: response.status,
-        message: response.status === 401 || response.status === 400
-          ? 'رفض Copernicus بيانات OAuth. تحقق من Client ID وClient Secret.'
-          : `تعذر التحقق من Copernicus (HTTP ${response.status}).`
-      };
-    }
-    return { ok: true, configured: true, authenticated: true, provider: 'Copernicus Data Space Ecosystem' };
-  } catch {
-    return { ok: false, configured: true, authenticated: false, message: 'تعذر الاتصال بخادم تسجيل الدخول في Copernicus.' };
-  }
+    const token = await googleToken(env);
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/databases/(default)/documents:commit`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ writes }) });
+    const d = await r.json().catch(() => ({}));
+    const gDetail = String((d.error && (d.error.status + ': ' + d.error.message)) || '').replace(/[\r\n\t]+/g, ' ').replace(/[A-Za-z0-9+/_=-]{40,}/g, '[…]').slice(0, 300);
+    if (r.status === 401 || r.status === 403) { const e = new Error('رفض Firestore الكتابة: حساب الخدمة يقرأ لكنه لا يملك صلاحيتي الإنشاء والتعديل (datastore.entities.create / datastore.entities.update). أضفهما في IAM دون أي صلاحية حذف، ثم أعد المحاولة. لم يُنشأ أي فرع. حساب الخدمة المستعمل فعلاً: ' + (googleAccessEmail || 'غير معروف') + ' — [سبب Google: ' + (gDetail || 'غير متوفر') + '] [نسخة Worker 9.2.11]'); e.status = 500; e.code = 'SERVICE_ACCOUNT_WRITE_DENIED'; e.serviceAccount = googleAccessEmail; throw e; }
+    if (!r.ok) { const e = new Error(d.error?.message || 'تعذر إنشاء سجلات الفرع في Firestore.'); e.status = r.status === 409 ? 409 : 500; throw e; }
+  } catch (e) { await deleteAuthUser(auth.idToken, env); throw e; }
+  return { success: true, branchId, managerUid: auth.uid, email };
 }
-async function runSatelliteAnalysis(request, env, cors) {
-  if (!env.CDSE_CLIENT_ID || !env.CDSE_CLIENT_SECRET) {
-    return json({ error: 'خدمة الأقمار الصناعية غير مكتملة الإعداد. يلزم إنشاء OAuth Client في Copernicus Data Space وإضافة CDSE_CLIENT_ID وCDSE_CLIENT_SECRET إلى Cloudflare Secrets.' }, 503, cors);
-  }
-  let identity;
-  try { identity = await verifyFirebaseToken(request, env); }
-  catch (e) { return json({ error: e?.message || 'تعذر التحقق من جلسة الدخول.' }, 401, cors); }
+async function listBranches(env) {
+  const d = await fsRequest(env, '/branches?pageSize=500');
+  return (d.documents || []).map(doc => ({ id: doc.name.split('/').pop(), name: fieldString(doc.fields, 'name'), managerUid: fieldString(doc.fields, 'managerUid'), status: fieldString(doc.fields, 'status'), createdAt: doc.fields?.createdAt?.timestampValue || null })).sort((a,b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+}
+async function setBranchStatus(body, identity, env) {
+  const id = clean(body.branchId, 'معرّف الفرع', 48).toLowerCase(), status = body.status;
+  if (!['active', 'suspended'].includes(status)) throw badRequest('حالة الفرع غير صالحة.');
   try {
-    const membership = await verifyCompanyDiagnosisAccess(request, env, identity, 'satellite');
-    if (!membership.allowed) return json({ error: 'يلزم امتلاك صلاحية إدارة القطع أو المتابعة الميدانية لإجراء التحليل الفضائي.' }, 403, cors);
-  } catch (e) { return json({ error: e?.message || 'تعذر التحقق من صلاحيات الحساب.' }, 503, cors); }
-  let body;
-  try { body = await request.json(); } catch { return json({ error: 'بيانات طلب التحليل غير صالحة.' }, 400, cors); }
-  const coords = body?.geometry?.coordinates?.[0];
-  if (!Array.isArray(coords) || coords.length < 4 || coords.length > 110 || coords.some(p => !Array.isArray(p) || p.length < 2 || !Number.isFinite(Number(p[0])) || !Number.isFinite(Number(p[1])) || Math.abs(Number(p[0])) > 180 || Math.abs(Number(p[1])) > 90)) {
-    return json({ error: 'حدود القطعة غير صالحة. أعد تحديد مركز المحور والمساحة أو ارسم الحدود يدوياً.' }, 400, cors);
-  }
-  const lons = coords.map(p => Number(p[0])), lats = coords.map(p => Number(p[1]));
-  const bbox = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
-  if (bbox[2] - bbox[0] > 0.2 || bbox[3] - bbox[1] > 0.2) return json({ error: 'مساحة الحدود أكبر من النطاق المسموح للتحليل. تحقق من المساحة والإحداثيات.' }, 400, cors);
-  try {
-    const tokenResponse = await fetch('https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token', {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: env.CDSE_CLIENT_ID, client_secret: env.CDSE_CLIENT_SECRET }),
-      signal: AbortSignal.timeout(12000)
-    });
-    const tokenData = await tokenResponse.json().catch(() => ({}));
-    if (!tokenResponse.ok || !tokenData.access_token) return json({ error: tokenResponse.status === 401 ? 'رفض Copernicus بيانات OAuth. راجع CDSE_CLIENT_ID وCDSE_CLIENT_SECRET.' : `تعذر تسجيل الدخول إلى Copernicus (HTTP ${tokenResponse.status}).` }, 502, cors);
-    const mapMode = body.mode === 'map', seriesMode = body.mode === 'series';
-    const mPerLat = 111320, mPerLon = 111320 * Math.cos(bbox[1] * Math.PI / 180);
-    const before = mapMode && /^\d{4}-\d{2}-\d{2}$/.test(body.before || '') ? Date.parse(body.before + 'T00:00:00Z') : NaN;
-    const to = new Date(Number.isFinite(before) ? Math.min(before, Date.now()) : Date.now()), from = new Date(to.getTime() - (mapMode ? 45 : seriesMode ? 92 : 75) * 86400000);
-    const iso = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
-    const statsRequest = {
-      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode || seriesMode ? 100 : 55, mosaickingOrder: 'leastCC' } }] },
-      aggregation: { timeRange: { from: iso(from), to: iso(to) }, aggregationInterval: { of: mapMode ? 'P1D' : 'P5D' }, lastIntervalBehavior: 'SHORTEN', resx: 10 / mPerLon, resy: 10 / mPerLat, evalscript: satelliteEvalscript() }
-    };
-    const statsResponse = await fetch('https://sh.dataspace.copernicus.eu/statistics/v1', {
-      method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(statsRequest), signal: AbortSignal.timeout(45000)
-    });
-    const statsData = await statsResponse.json().catch(() => ({}));
-    if (!statsResponse.ok) return json({ error: statsResponse.status === 401 ? 'انتهت صلاحية جلسة Copernicus أو OAuth غير مخوّل.' : statsResponse.status === 403 ? 'حساب Copernicus لا يملك صلاحية الوصول إلى Sentinel Hub Statistics API.' : `فشل تحليل Sentinel-2 (HTTP ${statsResponse.status}). ${cleanText(statsData.message || statsData.error || '', 180)}` }, 502, cors);
-    const valid = (statsData.data || []).map(item => ({
-      interval: item.interval,
-      ndvi: statMean(item, 'indices', 'B0'), ndmi: statMean(item, 'indices', 'B1'), ndre: statMean(item, 'indices', 'B2'),
-      validFraction: statMean(item, 'dataMask', 'B0'),
-      samples: item.outputs?.indices?.bands?.B0?.stats?.sampleCount || 0,
-      noData: item.outputs?.indices?.bands?.B0?.stats?.noDataCount || 0
-    })).filter(x => x.ndvi !== null && x.ndmi !== null && x.ndre !== null && x.samples > 0 && (x.validFraction === null || x.validFraction > 0)).sort((a,b) => String(b.interval?.from||'').localeCompare(String(a.interval?.from||'')));
-    if (!valid.length) return json({ error: 'لم نعثر على صورة Sentinel-2 صافية وصالحة داخل حدود القطعة خلال آخر 75 يوماً. جرّب لاحقاً أو وسّع الفترة.' }, 404, cors);
-    if (seriesMode) {
-      const clear = item => item.samples - (item.noData || 0), top = Math.max(...valid.map(clear));
-      const series = valid.filter(item => clear(item) >= 0.5 * top).map(item => ({ date: item.interval.from.slice(0, 10), ndvi: item.ndvi, ndmi: item.ndmi, ndre: item.ndre })).reverse();
-      return json({ ok: true, mode: 'series', series }, 200, cors);
-    }
-    if (mapMode) {
-      // أحدث يوم تظهر فيه 70% على الأقل من أفضل تغطية صافية للقطعة
-      const clear = item => item.samples - (item.noData || 0);
-      const top = Math.max(...valid.map(clear));
-      // أحدث يوم تظهر فيه نصف القطعة على الأقل
-      const chosen = valid.find(item => clear(item) >= 0.5 * top);
-      const day = chosen.interval.from.slice(0, 10), clearPercent = Math.round(100 * clear(chosen) / top);
-      const size = m => Math.min(512, Math.max(8, Math.round(m / 10)));
-      const width = size((bbox[2] - bbox[0]) * mPerLon), height = size((bbox[3] - bbox[1]) * mPerLat);
-      const render = async evalscript => {
-        const response = await fetch('https://sh.dataspace.copernicus.eu/api/v1/process', {
-          method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'image/png' },
-          body: JSON.stringify({
-            input: { bounds: statsRequest.input.bounds, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: `${day}T00:00:00Z`, to: `${day}T23:59:59Z` } } }] },
-            output: { width, height, responses: [{ identifier: 'default', format: { type: 'image/png' } }] }, evalscript
-          }), signal: AbortSignal.timeout(45000)
-        });
-        if (!response.ok) return null;
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        let binary = '';
-        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        return btoa(binary);
-      };
-      const trueColor = `//VERSION=3
-function setup(){return {input:[{bands:["B02","B03","B04","dataMask"]}],output:{bands:4,sampleType:"UINT8"}};}
-function evaluatePixel(s){const e=v=>Math.round(Math.min(1,2.5*v)*255);return [e(s.B04),e(s.B03),e(s.B02),s.dataMask?255:0];}`;
-      const [image, rgbImage] = await Promise.all([render(satelliteImageEvalscript()), render(trueColor)]);
-      if (!image) return json({ error: 'تعذر إنشاء صورة المؤشرات.' }, 502, cors);
-      return json({ ok: true, mode: 'map', acquisitionDate: day, clearPercent, bbox, width, height, image, rgb: rgbImage }, 200, cors);
-    }
-    const best = valid[0];
-    const ndviClass = best.ndvi < 0.2 ? 'غطاء نباتي ضعيف أو تربة ظاهرة' : best.ndvi < 0.45 ? 'غطاء نباتي متوسط' : 'غطاء نباتي نشط';
-    const moistureClass = best.ndmi < 0.05 ? 'مؤشر رطوبة نباتية منخفض؛ افحص احتمال الإجهاد المائي ميدانياً' : best.ndmi < 0.2 ? 'مؤشر رطوبة نباتية متوسط' : 'مؤشر رطوبة نباتية أعلى نسبياً';
-    const lat = Number(body.plot?.latitude), lon = Number(body.plot?.longitude);
-    let weather = null;
-    if (Number.isFinite(lat) && Number.isFinite(lon)) {
-      try {
-        const w = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&daily=temperature_2m_max&past_days=7&forecast_days=1&timezone=UTC`, { signal: AbortSignal.timeout(8000) });
-        const wd = await w.json(); const values = wd.daily?.temperature_2m_max || [];
-        if (values.length) weather = { source: 'Open-Meteo air temperature (not satellite surface temperature)', maxTemperatureC: Math.max(...values.map(Number).filter(Number.isFinite)), dates: wd.daily.time };
-      } catch { /* weather is supplementary */ }
-    }
-    const field = cleanText(body.fieldObservation || '', 120);
-    const comparison = field ? `المعاينة الميدانية المسجلة: ${field}. المؤشرات الفضائية تصف متوسط الغطاء النباتي داخل المضلع ولا تثبت سبب العرض؛ قارنها بملاحظات الزيارة والصور.` : 'لا توجد معاينة ميدانية مسجلة للمقارنة. سجّل زيارة ميدانية حديثة لتقييم التطابق.';
-    const heatContext = weather?.maxTemperatureC >= 38 ? 'تنبيه مناخي: حرارة الهواء القصوى مرتفعة جداً خلال الفترة؛ افحص أعراض الإجهاد الحراري ميدانياً.' : weather?.maxTemperatureC >= 35 ? 'تنبيه مناخي: حرارة الهواء مرتفعة وقد تزيد الطلب التبخري؛ راقب النبات والري.' : weather ? 'لم تظهر حرارة هواء قصوى مرتفعة وفق حد التنبيه العام المستخدم؛ لا ينفي ذلك وجود إجهاد موضعي.' : 'بيانات الطقس المساندة غير متاحة.';
-    return json({ ok: true, provider: 'Copernicus Data Space Ecosystem — Sentinel-2 L2A', acquisitionDate: best.interval?.from?.slice(0,10) || null, intervalTo: best.interval?.to?.slice(0,10) || null, cloudFilterPercent: 55, resolutionMeters: 10, sampleCount: best.samples, indices: { ndvi: best.ndvi, ndmi: best.ndmi, ndre: best.ndre }, interpretation: `${ndviClass}. ${moistureClass}. مؤشر NDRE لمتابعة الكلوروفيل. هذه مؤشرات استرشادية وتتأثر بمرحلة المحصول والتربة والري.`, fieldComparison: comparison, heatContext, weather, thermalSatelliteData: false, thermalNote: 'Sentinel-2 لا يقيس حرارة سطح النبات مباشرة؛ درجة حرارة الهواء من Open-Meteo سياق مناخي مساعد وليست قياساً حرارياً فضائياً.', analyzedAt: new Date().toISOString() }, 200, cors);
-  } catch (e) {
-    return json({ error: 'تعذر إكمال الاتصال بخدمة Copernicus. تحقق من الإنترنت وإعداد OAuth ثم أعد المحاولة.' }, 502, cors);
-  }
+  await fsRequest(env, `/branches/${encodeURIComponent(id)}?currentDocument.exists=true&updateMask.fieldPaths=status&updateMask.fieldPaths=updatedAt&updateMask.fieldPaths=updatedBy`, { method: 'PATCH', body: JSON.stringify({ fields: { status: fsString(status), updatedAt: fsTimestamp(), updatedBy: fsString(identity.uid) } }) });
+  } catch (err) { if (err.status === 404 || err.status === 400 && /not.?found|NOT_FOUND|precondition/i.test(String(err.message))) { const e = new Error('الفرع غير موجود.'); e.status = 404; throw e; } throw err; }
+  return { success: true, branchId: id, status };
+}
+function pacificParts(date) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const get = k => Number(parts.find(p => p.type === k)?.value);
+  return { year: get('year'), month: get('month'), day: get('day') };
+}
+function pacificOffsetHours(date) {
+  const local = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', timeZoneName: 'shortOffset', hour: '2-digit' }).formatToParts(date).find(p => p.type === 'timeZoneName')?.value || 'GMT-8';
+  const match = local.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/);
+  if (!match) return -8;
+  const hours = Number(match[2]) + Number(match[3] || 0) / 60;
+  return match[1] === '+' ? hours : -hours;
+}
+function pacificMidnightUtcForDate(year, month, day) {
+  // 08:00 UTC maps to 00:00–01:00 in Los Angeles, before its 02:00 DST transition.
+  // This selects the correct offset for midnight on both spring-forward and fall-back days.
+  const approxNoon = new Date(Date.UTC(year, month - 1, day, 8));
+  return new Date(Date.UTC(year, month - 1, day) - pacificOffsetHours(approxNoon) * 3600000);
+}
+function pacificDayBounds(now = new Date()) {
+  const today = pacificParts(now);
+  const nextDate = new Date(Date.UTC(today.year, today.month - 1, today.day + 1));
+  const next = { year: nextDate.getUTCFullYear(), month: nextDate.getUTCMonth() + 1, day: nextDate.getUTCDate() };
+  return {
+    start: pacificMidnightUtcForDate(today.year, today.month, today.day),
+    end: pacificMidnightUtcForDate(next.year, next.month, next.day)
+  };
+}
+async function metricCount(env, metricType, start, end) {
+  const token = await googleToken(env);
+  const filter = `metric.type = "${metricType}" AND resource.type = "firestore_instance"`;
+  const params = new URLSearchParams({ filter, 'interval.startTime': start.toISOString(), 'interval.endTime': end.toISOString(), 'view': 'FULL', 'pageSize': '10000' });
+  let total = 0, pageToken = '';
+  do {
+    if (pageToken) params.set('pageToken', pageToken); else params.delete('pageToken');
+    const r = await fetch(`https://monitoring.googleapis.com/v3/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/timeSeries?${params}`, { headers: { Authorization: `Bearer ${token}` } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(d.error?.message || 'Cloud Monitoring metrics are unavailable.'); e.status = r.status; throw e; }
+    for (const series of d.timeSeries || []) for (const point of series.points || []) total += Number(point.value?.int64Value || point.value?.doubleValue || 0);
+    pageToken = d.nextPageToken || '';
+  } while (pageToken);
+  return total;
+}
+async function usageSnapshot(env) {
+  const now = new Date(), bounds = pacificDayBounds(now), start = bounds.start;
+  const [reads, writes, deletes] = await Promise.all([
+    metricCount(env, 'firestore.googleapis.com/document/read_ops_count', start, now),
+    metricCount(env, 'firestore.googleapis.com/document/write_ops_count', start, now),
+    metricCount(env, 'firestore.googleapis.com/document/delete_ops_count', start, now)
+  ]);
+  const item = (used, limit) => ({ used, limit, percent: Math.min(100, Math.round(used / limit * 1000) / 10), level: used >= limit ? 'limit' : used >= limit * .95 ? 'critical' : used >= limit * .8 ? 'warning' : 'normal' });
+  return { source: 'Cloud Monitoring (estimated, delayed)', sampledAt: now.toISOString(), resetAt: bounds.end.toISOString(), reads: item(reads, 50000), writes: item(writes, 20000), deletes: item(deletes, 20000), note: 'المؤشرات تقديرية وقد تتأخر عدة دقائق ولا تمثل كل العمليات المفوترة.' };
 }
 
 export default {
   async fetch(request, env) {
-    const cors = corsHeaders(request, env);
+    const headers = cors(request, env);
     const origin = request.headers.get('Origin') || '';
-    if (request.method === 'OPTIONS') {
-      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
-      return new Response(null, { status: 204, headers: cors });
-    }
-    const url = new URL(request.url);
-    if (request.method === 'GET' && url.pathname === '/satellite/health') {
-      const result = await checkCopernicusCredentials(env);
-      return json(result, result.ok ? 200 : (result.configured ? 502 : 503), cors);
-    }
-    if (request.method === 'GET' && url.pathname === '/health') {
-      const configured = !!(env.GEMINI_API_KEY && env.FIREBASE_PROJECT_ID);
-      const satelliteConfigured = !!(env.CDSE_CLIENT_ID && env.CDSE_CLIENT_SECRET && env.FIREBASE_PROJECT_ID);
-      const model = cleanText(env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 80);
-      if (!configured) {
-        return json({ ok: false, configured: false, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', satelliteConfigured, message: 'إعداد مفتاح Gemini أو مشروع Firebase ناقص.' }, 503, cors);
-      }
-      // Do not treat the mere presence of a secret as proof that Google accepts it.
-      // A metadata-only model-list request validates the key without generating content or consuming model output.
-      try {
-        const check = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
-          method: 'GET', headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
-          signal: AbortSignal.timeout(8000)
-        });
-        if (!check.ok) {
-          const failure = check.status === 401 || check.status === 400 ? 'مفتاح Gemini غير صالح أو منسوخ بشكل ناقص. أنشئ مفتاحاً جديداً من Google AI Studio ثم حدّث Secret باسم GEMINI_API_KEY.' :
-            check.status === 403 ? 'المفتاح معروف لكن الوصول إلى Gemini API مرفوض. راجع قيود المفتاح وتفعيل Gemini API في مشروع Google.' :
-            `تعذر التحقق من مفتاح Gemini حالياً (HTTP ${check.status}).`;
-          return json({ ok: false, configured: true, geminiKeyValid: false, providerStatus: check.status, model, service: 'farm-manager-diagnosis', message: failure }, 200, cors);
-        }
-        const catalog = await check.json();
-        const models = Array.isArray(catalog.models) ? catalog.models : [];
-        const selected = models.find(item => String(item.name || '') === `models/${model}` || String(item.name || '').endsWith(`/models/${model}`));
-        const modelAvailable = !!selected && (selected.supportedGenerationMethods || []).includes('generateContent');
-        return json({ ok: true, configured: true, satelliteConfigured, geminiKeyValid: true, model, modelAvailable, service: 'farm-manager-diagnosis', message: modelAvailable ? 'مفتاح Gemini صالح والنموذج متاح.' : 'المفتاح صالح، لكن النموذج المحدد غير ظاهر أو لا يدعم generateContent.' }, 200, cors);
-      } catch (error) {
-        return json({ ok: false, configured: true, geminiKeyValid: false, model, service: 'farm-manager-diagnosis', message: 'تعذر الاتصال بخوادم Google للتحقق من المفتاح. تحقق من اتصال الخدمة ثم أعد المحاولة.' }, 200, cors);
-      }
-    }
-    if (request.method === 'POST' && url.pathname === '/satellite/analyze') {
-      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
-      return runSatelliteAnalysis(request, env, cors);
-    }
-    if (request.method !== 'POST' || url.pathname !== '/diagnose') return json({ error: 'المسار غير موجود.' }, 404, cors);
-    if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح.' }, 403, cors);
-    if (!env.GEMINI_API_KEY) return json({ error: 'لم يتم إعداد مفتاح Gemini في الخدمة الخلفية.' }, 503, cors);
-    const contentLength = Number(request.headers.get('Content-Length') || 0);
-    if (contentLength > 2400000) return json({ error: 'حجم الصور كبير. اختر حتى 3 صور مضغوطة.' }, 413, cors);
     try {
-      let identity;
-      try { identity = await verifyFirebaseToken(request, env); }
-      catch (authError) { return json({ error: authError?.message || 'تعذر التحقق من جلسة الدخول.' }, 401, cors); }
-      try {
-        const membership = await verifyCompanyDiagnosisAccess(request, env, identity);
-        if (!membership.allowed) return json({ error: 'حسابك غير مرتبط بعضوية تملك صلاحية المتابعة الميدانية أو التشخيص الزراعي.' }, 403, cors);
-      } catch (membershipError) {
-        return json({ error: membershipError?.message || 'تعذر التحقق من صلاحية التشخيص.' }, 503, cors);
-      }
-      const raw = await request.text();
-      if (new TextEncoder().encode(raw).length > 2400000) return json({ error: 'حجم الطلب أكبر من المسموح.' }, 413, cors);
-      let body;
-      try { body = JSON.parse(raw); }
-      catch { return json({ error: 'صيغة طلب التشخيص غير صالحة.' }, 400, cors); }
-      const images = Array.isArray(body.images) ? body.images.slice(0, 3) : [];
-      if (!images.length) return json({ error: 'أرسل صورة واحدة على الأقل للتحليل.' }, 400, cors);
-      const validImages = [];
-      for (const item of images) {
-        const mimeType = String(item.mimeType || '');
-        const data = String(item.data || '');
-        if (!['image/jpeg', 'image/png', 'image/webp'].includes(mimeType) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > 650000) {
-          return json({ error: 'إحدى الصور غير صالحة أو أكبر من الحد المسموح.' }, 400, cors);
-        }
-        validImages.push({ inlineData: { mimeType, data } });
-      }
-      const c = body.context || {};
-      const context = {
-        date: cleanText(c.date, 30), farmer: cleanText(c.farmer, 100), region: cleanText(c.region, 80),
-        commune: cleanText(c.commune, 80), plot_code: cleanText(c.plot_code, 60), plot_name: cleanText(c.plot_name, 100),
-        crop: cleanText(c.crop, 100), stage: cleanText(c.stage, 80), irrigation: cleanText(c.irrigation, 80),
-        plant_status: cleanText(c.plant_status, 80), weather: cleanText(c.weather, 80),
-        reported_pests: cleanText(c.reported_pests, 300), reported_problems: cleanText(c.reported_problems, 400),
-        soil_type: cleanText(c.soil_type, 80), area: cleanText(c.area, 30)
-      };
-      const prompt = `أنت مساعد تشخيص زراعي متخصص في المحاصيل الحقلية والخضر والأشجار المثمرة في الظروف المتوسطية وشبه الجافة وشمال أفريقيا. حلّل الصور المرفقة مع بيانات الزيارة التالية، واكتب تقريراً عملياً باللغة العربية الواضحة المناسبة لمهندس فلاحي في الجزائر.\n\nبيانات الزيارة (قد تكون بعض الخانات فارغة):\n${JSON.stringify(context, null, 2)}\n\nالمطلوب: 1) وصف العلامات المرئية فقط. 2) اذكر التشخيصات المحتملة مرتبة مع مستوى ثقة وصفي (مرتفع/متوسط/ضعيف) وسبب الترجيح، ولا تخترع نسبة مئوية. 3) فرّق بين المرض الفطري/البكتيري/الفيروسي والآفة الحشرية ونقص العناصر والإجهاد المائي أو الملوحة أو الحرارة عندما تسمح الصورة. 4) اذكر ما لا يمكن الجزم به من الصورة وما يلزم فحصه ميدانياً أو مخبرياً للتأكيد. 5) قدم إجراءات فورية آمنة ومتكاملة، ثم خيارات المكافحة المناسبة؛ لا تذكر جرعة مبيد أو خلطات كيميائية محددة ما لم تتوفر هوية المنتج والمادة الفعالة والملصق المحلي، ونبّه إلى الالتزام بملصق المبيد وفترة الأمان ومعدات الوقاية. 6) اقترح ما ينبغي تصويره أو قياسه في الزيارة القادمة. إذا كانت الصور لا تُظهر نباتاً أو أعراضاً واضحة، صرّح بذلك ولا تتكهن. لا تعتبر هذا التشخيص قراراً نهائياً ولا تصف علاجاً مؤكداً.`;
-      const model = cleanText(env.GEMINI_MODEL || 'gemini-3.5-flash-lite', 80);
-      const callModel = name => fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(name)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }, ...validImages] }],
-          // Gemini 3.5 Flash-Lite ignores custom temperature values; use the model default.
-          generationConfig: { maxOutputTokens: 4096 }
-        })
-      });
-      // If the configured model name is not found, retry with stable image-capable fallbacks.
-      let response = await callModel(model);
-      for (const fallback of ['gemini-2.5-flash', 'gemini-2.5-flash-lite']) {
-        if (response.status !== 404 || fallback === model) continue;
-        response = await callModel(fallback);
-      }
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const status = response.status === 429 ? 429 : response.status === 403 ? 403 : 502;
-        const providerMessage = cleanText(result.error?.message || '', 260);
-        const message = response.status === 429 ? 'تم بلوغ حد الاستخدام المؤقت لخدمة Gemini. انتظر قليلاً ثم أعد المحاولة.' :
-          response.status === 403 ? 'حساب Gemini أو المشروع غير مخوّل حالياً بتنفيذ التحليل. تحقق من قيود المفتاح وتفعيل Gemini API في Google AI Studio.' :
-          response.status === 400 || response.status === 401 ? 'رفضت Google مفتاح Gemini (HTTP ' + response.status + '). افتح فحص الخدمة /health؛ إذا ظهر أن المفتاح غير صالح فأنشئ مفتاحاً جديداً من Google AI Studio وحدّث Secret باسم GEMINI_API_KEY في Cloudflare.' :
-          `رفضت خدمة Gemini الطلب (HTTP ${response.status}). ${providerMessage || 'تحقق من إعداد النموذج ومفتاح API ثم أعد المحاولة.'}`;
-        return json({ error: message, providerStatus: response.status, model }, status, cors);
-      }
-      const analysis = (result.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('\n').trim();
-      if (!analysis) return json({ error: 'لم تُرجع خدمة الذكاء الاصطناعي نتيجة نصية. أعد المحاولة بصورة أوضح.' }, 502, cors);
-      return json({ ok: true, model: result.modelVersion || model, analysis }, 200, cors);
-    } catch (error) {
-      return json({ error: 'تعذر الاتصال بخدمة التشخيص أو إكمال الطلب. حاول مجدداً بعد قليل.' }, 502, cors);
+      // Preflight أولاً، قبل أي مسار أو تحقق من التوكن (المتصفح لا يرسل Authorization في OPTIONS).
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+      // طلب من متصفح بأصل غير موثوق (ومنه null من file://) يُرفض؛ الاستجابة تحمل Vary/Methods/Headers فقط بلا Allow-Origin.
+      if (origin && !isAllowedOrigin(origin, env)) return json({ error: 'مصدر الطلب غير مسموح. افتح التطبيق عبر http://localhost أو من الرابط المنشور.' }, 403, headers);
+      const url = new URL(request.url);
+      if (request.method === 'GET' && url.pathname === '/health') return json({ ok: true, configured: !!(env.FIREBASE_PROJECT_ID && env.FIREBASE_WEB_API_KEY && env.GCP_SERVICE_ACCOUNT_EMAIL && env.GCP_SERVICE_ACCOUNT_PRIVATE_KEY), service: 'farm-manager-central-admin' }, 200, headers);
+      if (request.method !== 'POST') return json({ error: 'الطريقة غير مدعومة.' }, 405, { ...headers, Allow: 'GET, POST, OPTIONS' });
+      // التحقق من Firebase ID Token وصلاحية المدير المركزي كما كان، دون أي تعطيل.
+      const identity = await verifyFirebaseToken(request, env);
+      await requireCentral(identity, env);
+      const body = await request.json().catch(() => ({}));
+      if (url.pathname === '/central/status') return json({ isCentralAdmin: true }, 200, headers);
+      if (url.pathname === '/branches/list') return json({ branches: await listBranches(env) }, 200, headers);
+      if (url.pathname === '/branches/create') return json(await createBranch(body, identity, env), 200, headers);
+      if (url.pathname === '/branches/status') return json(await setBranchStatus(body, identity, env), 200, headers);
+      if (url.pathname === '/usage/firestore') return json(await usageSnapshot(env), 200, headers);
+      return json({ error: 'المسار غير موجود.' }, 404, headers);
+    } catch (e) {
+      const status = e.status || (String(e.message).includes('جلسة') || String(e.message).includes('رمز') ? 401 : 500);
+      // رسالة آمنة فقط (لا مفاتيح ولا رموز). code حقل إضافي للتشخيص ولا يغيّر شكل الاستجابة الحالي.
+      try { console.error('[central-admin]', e && e.code ? e.code : (e && e.name) || 'ERROR', status, e && e.googleError ? `google=${e.googleError} http=${e.googleStatus} ${e.googleDescription || ''}` : ''); } catch (_) {}
+      const payload = { error: (e && e.message) || 'حدث خطأ غير متوقع.' };
+      if (e && e.code) payload.code = e.code;
+      if (e && e.uid && status === 403) payload.uid = e.uid;
+      if (e && e.serviceAccount) payload.serviceAccount = e.serviceAccount; // بريد حساب الخدمة المستعمل (ليس سراً) لمطابقته مع IAM
+      if (e && e.googleError) { payload.googleStatus = e.googleStatus; payload.googleError = e.googleError; if (e.googleDescription) payload.googleDescription = e.googleDescription; }
+      return json(payload, status, headers);
     }
   }
 };
