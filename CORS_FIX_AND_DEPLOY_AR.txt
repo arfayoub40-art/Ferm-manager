@@ -1,0 +1,54 @@
+إصلاح CORS في خدمة الإدارة المركزية + النشر والاختبار
+=====================================================
+
+سبب المشكلة
+-----------
+عند فتح التطبيق من file:// يرسل المتصفح Origin: null. كان Worker يرفض هذا الأصل بـ 403 دون ترويسة Access-Control-Allow-Origin،
+فيعرض Chrome خطأ "blocked by CORS policy" لطلب POST /central/status. كذلك كان "http://localhost" في ALLOWED_ORIGINS
+لا يطابق أصلاً فيه منفذ مثل http://localhost:8000.
+
+ما تغيّر في worker.js
+---------------------
+1) طلبات OPTIONS (Preflight) تُعالج أولاً وتعيد 204 قبل أي مسار أو تحقق.
+2) الطرق المسموحة: GET وPOST وOPTIONS. الترويسات المسموحة: Content-Type وAuthorization.
+3) Access-Control-Allow-Origin تُضاف فقط لأصل موثوق (يعيد نفس الأصل، ولا يستعمل * إطلاقاً، ولا Allow-Credentials):
+   - الأصول المذكورة في ALLOWED_ORIGINS (wrangler.toml)
+   - http(s)://localhost و http(s)://127.0.0.1 على أي منفذ (للتطوير؛ يمكن إيقافه بـ ALLOW_LOCALHOST_DEV="false")
+   - الأصل null غير مسموح.
+4) ترويسات CORS (Vary وMethods وHeaders) موجودة في كل الاستجابات: النجاح والأخطاء 401/403/404/405/500، وكل الأخطاء داخل try/catch.
+5) لم يتغير شيء في التحقق من Firebase ID Token ولا في فحص central_admins/{UID}، ولا في أي كتابة/حذف في Firestore.
+
+النشر
+-----
+من مجلد central-admin-worker:
+  npx wrangler login            (مرة واحدة)
+  npx wrangler deploy
+الأسرار (GCP_SERVICE_ACCOUNT_EMAIL وGCP_SERVICE_ACCOUNT_PRIVATE_KEY) محفوظة مسبقاً في Cloudflare ولا تُمسّ بإعادة النشر.
+إن أردت إضافة أصل آخر (مثل نطاق مخصص) عدّل ALLOWED_ORIGINS في wrangler.toml (قائمة مفصولة بفواصل، بلا مسافة نهاية ولا / في آخر الرابط) ثم أعد النشر.
+
+الاختبار من سطر الأوامر
+-----------------------
+W=https://farm-manager-dz-central.farm-manager-dz.workers.dev
+1) الصحة:
+   curl -s $W/health
+2) Preflight من localhost (يجب 204 مع Access-Control-Allow-Origin: http://localhost:8000):
+   curl -i -X OPTIONS $W/central/status -H "Origin: http://localhost:8000" -H "Access-Control-Request-Method: POST" -H "Access-Control-Request-Headers: authorization,content-type"
+3) أصل غير موثوق (يجب 403 وبلا Access-Control-Allow-Origin):
+   curl -i -X POST $W/central/status -H "Origin: null"
+4) بدون توكن من أصل موثوق (يجب 401 مع ترويسات CORS):
+   curl -i -X POST $W/central/status -H "Origin: http://localhost:8000"
+
+تشغيل التطبيق عبر localhost (بدلاً من file://)
+---------------------------------------------
+من مجلد المشروع الرئيسي (الذي فيه index.html):
+  python -m http.server 8000        (أو: npx serve -l 8000 .)
+ثم افتح في Chrome:  http://localhost:8000/index.html
+- سجّل الدخول بحساب المدير المركزي، وفي صفحة الإدارة المركزية احفظ رابط Worker:
+  https://farm-manager-dz-central.farm-manager-dz.workers.dev
+- يجب أن ينجح طلب POST /central/status (Network → status 200، وفي Response: {"isCentralAdmin":true}).
+- تأكد من إضافة localhost إلى Firebase Console → Authentication → Settings → Authorized domains (غالباً موجود افتراضياً).
+- التطبيق المنشور على https://ferm-manager-dz.web.app أو APK (capacitor://localhost) مسموحان أصلاً.
+لا تفتح الملف بنقرتين (file://) لاستعمال الإدارة المركزية؛ التطبيق يعرض الآن رسالة توضح ذلك.
+
+ملاحظة: استعمل منفذاً غير 8080 مع Firebase Emulator لأنه يشغل Firestore على 8080 (firebase.json). أي منفذ يعمل مع الـ Worker.
+اسم الخدمة في wrangler.toml أصبح farm-manager-dz-central ليطابق الخدمة المنشورة.
