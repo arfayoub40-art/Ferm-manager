@@ -53,17 +53,6 @@ service cloud.firestore {
           && get(workerPath(ownerId)).data.uid == request.auth.uid);
     }
 
-    function hasSection(ownerId, section) {
-      return isAdmin(ownerId)
-        || (isMember(ownerId)
-          && get(workerPath(ownerId)).data.permissions is list
-          && get(workerPath(ownerId)).data.permissions.hasAny([section, 'all']));
-    }
-
-    function workerRole(ownerId) {
-      return get(workerPath(ownerId)).data.role;
-    }
-
     function hasAction(ownerId, collectionId, action) {
       return isAdmin(ownerId)
         || (isMember(ownerId)
@@ -184,6 +173,26 @@ service cloud.firestore {
         && request.resource.data.targetRoles is list);
       allow update: if isAdmin(userId) || hasAction(userId, 'field_visits', 'update');
       allow delete: if isAdmin(userId);
+    }
+
+    // Farmer space: each farmer reads only his own published copy.
+    // Only the company administrator can write it.
+    match /farmer_portal/{farmerUid} {
+      allow get: if signedIn() && request.auth.uid == farmerUid;
+      allow list: if false;
+      allow create: if signedIn()
+        && request.resource.data.companyUid is string
+        && isAdmin(request.resource.data.companyUid);
+      allow update: if signedIn()
+        && resource.data.companyUid == request.resource.data.companyUid
+        && isAdmin(resource.data.companyUid);
+      allow delete: if signedIn()
+        && isAdmin(resource.data.companyUid);
+    }
+
+    // Registry of farmer logins, administrator only.
+    match /users/{userId}/farmer_accounts/{accountId} {
+      allow read, write: if isAdmin(userId);
     }
 
     // Company directory: exact document gets only; admins create and maintain entries.

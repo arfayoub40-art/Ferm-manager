@@ -375,6 +375,7 @@ tbody tr:hover{background:#e4f1e8}
 </script>
 <script src="auth-rbac.js"></script>
 <script src="./app-version.js"></script>
+<script defer src="./farmer-admin.js"></script>
 <script>
 // ضع بيانات مشروع Firebase الحقيقية هنا من Firebase Console > Project settings > Your apps.
 const firebaseConfig = {
@@ -2755,7 +2756,7 @@ async function checkFarmWebUpdate(){
   if(!response.ok)return {available:false};
   const data=await response.json();const latest=String(data.version||'').trim();
   if(!latest||compareFarmVersions(latest,FARM_APP_VERSION)<=0)return {available:false,latest};
-  showFarmUpdatePrompt(latest,async()=>{try{if(window.caches){const n=await caches.keys();await Promise.all(n.filter(x=>x.startsWith('farm-manager-')).map(x=>caches.delete(x)));}const rs=await navigator.serviceWorker?.getRegistrations?.();if(rs)await Promise.all(rs.map(r=>r.update().catch(()=>{})));}catch(e){}try{sessionStorage.setItem('farm_web_update_try',String(Date.now()));}catch(e){}const u=new URL(location.href);u.searchParams.set('_u',String(Date.now()));location.replace(u.toString());},'تم نشر نسخة أحدث من التطبيق. التحديث إجباري للمتابعة.');
+  showFarmUpdatePrompt(latest,async()=>{try{const rs=await navigator.serviceWorker?.getRegistrations?.();if(rs)await Promise.all(rs.map(r=>r.update().catch(()=>{})));}catch(e){}try{sessionStorage.setItem('farm_web_update_try',String(Date.now()));}catch(e){}const u=new URL(location.href);u.searchParams.set('_u',String(Date.now()));location.replace(u.toString());},'تم نشر نسخة أحدث من التطبيق. التحديث إجباري للمتابعة.');
   return {available:true,latest};
  }catch(error){return {available:false,error};}
 }

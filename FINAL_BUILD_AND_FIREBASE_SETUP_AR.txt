@@ -1,0 +1,35 @@
+نسخة Farm Manager DZ النهائية — إصلاح البناء وتجهيز المزامنة
+التاريخ: 11-12-2026
+
+ما تم تضمينه:
+1) android/settings.gradle: الإبقاء على تحميل capacitor.settings.gradle لتسجيل وحدة Capacitor Android من المسار الذي يولده npx cap sync android.
+2) android/build.gradle: إضافة مرآة Google-hosted لـ Maven Central قبل mavenCentral() لمعالجة استجابة HTTP 429 (Too Many Requests) التي ظهرت أثناء تنزيل Kotlin واعتماديات Android.
+3) .github/workflows/build-android.yml: الإبقاء على فحص ملفات المشروع، npm ci، إصلاح صلاحية gradlew، مزامنة Capacitor، بناء assembleDebug والتحقق من وجود APK ورفعه كـ Artifact.
+4) الحفاظ على إعدادات مشروع Firebase الحالية وgoogle-services.json وملفات الواجهة وقواعد Firestore كما كانت في النسخة المرفقة.
+5) لم تُغيّر بيانات الفلاحين أو الطلبيات أو التوزيعات أو أدوار المستخدمين أو قواعد صلاحيات الأقسام.
+
+نتائج الفحص الساكن:
+- ملفات JSON الأساسية قابلة للقراءة.
+- ملف XML الخاص بـ Android قابل للتحليل.
+- نسخ index.html وauth-rbac.js وsw.js وmanifest.json وicon.svg متطابقة بين الجذر وwww وAndroid assets عند المقارنة.
+- firestore.rules محفوظ كما هو في النسخة الأصلية المرفقة؛ لم يتم توسيع الوصول إلى كل المستخدمين.
+
+إعداد Firebase المطلوب قبل الدخول والمزامنة:
+أ) Firebase Console > Authentication > Sign-in method: فعّل Email/Password.
+ب) Authentication > Users: تأكد أن حساب المدير موجود ومفعّل، واستعمل كلمة مروره الخاصة بالتطبيق.
+ج) انسخ UID الخاص بحساب المدير من Authentication.
+د) في Firestore أنشئ/تحقق من الوثيقة users/{ADMIN_UID} وبداخلها الحقل role من النوع String وقيمته admin.
+هـ) أنشئ/تحقق من الوثيقة team_directory/{EMAIL_ID}، حيث EMAIL_ID هو البريد بعد تحويله إلى أحرف صغيرة ثم URL-encoding (مثال: name%40gmail.com). هذا هو المعرّف الذي يقرأه التطبيق أولاً. يجب أن تحتوي:
+    uid: ADMIN_UID (String)
+    ownerUid: ADMIN_UID (String)
+    role: admin (String)
+    permissions: [all] (Array of strings)
+و) يمكن إضافة وثيقة team_directory/{ADMIN_UID} إضافية للتوافق مع إصدارات أقدم، لكن لا تعتمد عليها وحدها لأن التطبيق الحالي يقرأ وثيقة البريد المشفّر أولاً.
+ز) لا تنشئ وثيقة عضوية لموظف إلا إذا كان له حساب Authentication، وسجل team_users مطابق تحت users/{ADMIN_UID}/team_users/{WORKER_UID}، ووثيقة team_directory/{WORKER_EMAIL_ID} فيها uid وownerUid وrole وpermissions المطابقة.
+
+مهم:
+- لا تضع كلمة المرور أو مفاتيح سرية في الملفات.
+- لا تحذف سجلات users أو team_directory القديمة.
+- انشر firestore.rules فقط بعد أخذ نسخة احتياطية ومراجعة UID والعضوية. نشر القواعد لا ينشئ حساب Authentication ولا وثائق المدير تلقائياً.
+- لا يمكن تأكيد نجاح مزامنة الحساب الفعلي دون تجربة تسجيل دخول بحسابك في مشروع Firebase الحي.
+- لم يتم تشغيل Firebase Emulator أو النشر إلى مشروع Firebase الخاص بك من هذه البيئة.

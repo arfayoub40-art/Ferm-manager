@@ -1,0 +1,57 @@
+تقرير تنفيذ المرحلة الأولى — Firebase Spark + Cloudflare Worker
+Farm Manager DZ
+التاريخ: 16 ديسمبر 2026
+
+الهدف
+-----
+إزالة اعتماد الإدارة المركزية على Cloud Functions وتجهيز بوابة Cloudflare Worker بديلة، مع إبقاء مشروع Firebase على Spark وعدم إجراء أي نشر أو تغيير في بيانات الإنتاج.
+
+التغييرات المحلية المنفذة
+-------------------------
+1) إنشاء central-admin-worker/worker.js لخدمة الإدارة المركزية.
+2) إضافة مسارات: /central/status و/branches/list و/branches/create و/branches/status.
+3) التحقق من Firebase ID token على الخادم، ثم التحقق من central_admins/{UID} وactive=true قبل أي عملية إدارية.
+4) استخدام Firestore REST من جهة الخادم بواسطة Google OAuth Service Account؛ لا يوجد مفتاح إداري في الواجهة أو ملفات المشروع.
+5) إنشاء حساب مدير الفرع عبر Firebase Identity Toolkit API، ثم إنشاء وثائق branches وusers وteam_directory. يحاول Worker حذف حساب Auth إذا فشلت كتابة وثائق Firestore.
+6) تحويل الواجهة من Callable Cloud Functions إلى طلبات HTTPS موقعة برمز Firebase.
+7) إزالة firebase-functions-compat.js وإزالة إعداد/مصدر Cloud Functions من نسخة المشروع وfirebase.json.
+8) إضافة مراقبة استخدام Firestore: القراءات والكتابات والحذوفات اليومية من Cloud Monitoring مع تنبيهات 80% و95% و100%.
+9) رفع Service Worker cache من farm-manager-v13 إلى farm-manager-v14 لتحديث ملفات الواجهة.
+10) مزامنة index.html مع www/index.html.
+
+حدود ميزة مراقبة الحصة
+---------------------
+- تقرأ اللوحة مؤشرات Firestore الرسمية من Cloud Monitoring؛ هذه المؤشرات تقديرية وقد تتأخر، وليست كشف فوترة نهائياً.
+- الحدود المبرمجة: 50,000 قراءة و20,000 كتابة و20,000 حذف يومياً.
+- لا تقيس هذه المرحلة بصورة كاملة حجم البيانات المخزنة أو نقل البيانات أو كل منتجات Firebase؛ يجب مراجعة لوحة Firebase الرسمية أيضاً.
+- عند 100% تعرض الواجهة تحذيراً بأن الخدمة المتأثرة قد تتوقف حتى تجدد الحصة أو تتم الترقية. لا يوجد أي إجراء يفعّل الفوترة أو Blaze تلقائياً.
+
+الفحوصات المحلية
+----------------
+- فحص صياغة JavaScript المضمن في index.html بواسطة node --check: ناجح.
+- فحص صياغة central-admin-worker/worker.js بواسطة node --check: ناجح.
+- فحص firebase.json وملفات JSON: ناجح.
+- التأكد من إزالة مراجع Cloud Functions من الواجهة وإعداد Firebase: ناجح.
+- تطابق index.html وwww/index.html: ناجح.
+
+ما لم ينفذ بعد (لا تعتبر النسخة منشورة)
+-------------------------------------
+1) لم يتم نشر Cloudflare Worker.
+2) لم يتم إعداد Secrets: GCP_SERVICE_ACCOUNT_EMAIL وGCP_SERVICE_ACCOUNT_PRIVATE_KEY.
+3) لم يتم إنشاء Service Account أو ضبط IAM.
+4) لم يتم تهيئة Cloud Monitoring API أو اختبار صلاحية monitoring.timeSeries.list.
+5) لم يتم وضع عنوان Worker في CENTRAL_ADMIN_API_URL داخل index.html.
+6) لم يتم تشغيل اختبارات Emulator أو اختبارات حسابات فعلية أو اختبار إنشاء فرع.
+7) لم يتم نشر Hosting أو Firestore Rules ولم يتم الاتصال بمشروع الإنتاج.
+
+مطلوب قبل النشر
+---------------
+- إنشاء حساب خدمة مخصص بصلاحيات Firestore محدودة وMonitoring Viewer/صلاحية monitoring.timeSeries.list فقط، وعدم منحه Owner أو Editor أو صلاحيات Billing.
+- تخزين المفتاح الخاص كـ Cloudflare Secret فقط وعدم إرساله أو إضافته إلى GitHub.
+- اختبار Worker على مشروع اختبار أولاً، والتحقق من إنشاء/تفعيل/إيقاف الفروع، ومنع أي مستخدم غير مركزي.
+- مراجعة قواعد Firestore الحالية واختبار عزل الفرع القديم والفرع الجديد قبل نشر القواعد.
+- عدم نشر أي شيء على الإنتاج قبل موافقة المالك.
+
+حالة المرحلة
+------------
+الملفات المحلية مهيأة مبدئياً، لكن التشغيل الفعلي غير مكتمل ويتطلب إعداد أسرار Cloudflare واختبارات الخادم. لا توجد تغييرات على بيانات Firebase الإنتاجية.

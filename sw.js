@@ -1,12 +1,21 @@
-const CACHE = 'farm-manager-v84';
-const CORE = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json', './farm-map.js', './vendor/leaflet.js', './vendor/leaflet.css', './auth-rbac.js', './company-logo.jpg', './vendor/firebase/firebase-app-compat.js', './vendor/firebase/firebase-auth-compat.js', './vendor/firebase/firebase-firestore-compat.js', './vendor/images/layers-2x.png', './vendor/images/layers.png', './vendor/images/marker-icon-2x.png', './vendor/images/marker-icon.png', './vendor/images/marker-shadow.png'];
+const CACHE = 'farm-manager-v86';
+const CORE = ['./', './index.html', './farmer.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json', './farm-map.js', './vendor/leaflet.js', './vendor/leaflet.css', './auth-rbac.js', './farmer-admin.js', './farmer.js', './farmer.webmanifest', './company-logo.jpg', './vendor/firebase/firebase-app-compat.js', './vendor/firebase/firebase-auth-compat.js', './vendor/firebase/firebase-firestore-compat.js', './vendor/images/layers-2x.png', './vendor/images/layers.png', './vendor/images/marker-icon-2x.png', './vendor/images/marker-icon.png', './vendor/images/marker-shadow.png'];
 // مربعات الخريطة التي شوهدت تبقى متاحة دون أنترنت.
 const TILES = 'farm-tiles-v1';
 const TILE_HOSTS = ['tile.openstreetmap.org', 'server.arcgisonline.com'];
 const MAX_TILES = 600;
 
+// Hosting يعيد توجيه /index.html و /farmer.html، والمتصفح يرفض فتح صفحة من ردّ مُعاد توجيهه.
+const clean = async response => response.redirected
+  ? new Response(await response.blob(), { status: response.status, statusText: response.statusText, headers: response.headers })
+  : response;
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(CORE)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => Promise.all(CORE.map(async path => {
+    const response = await fetch(path, { cache: 'reload' });
+    if (!response.ok) throw new Error('precache failed: ' + path);
+    await cache.put(path, await clean(response));
+  }))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -43,11 +52,13 @@ self.addEventListener('fetch', event => {
       if (response && response.ok) await cache.put(request, response.clone());
       return response;
     } catch (error) {
-      const cached = await cache.match(request);
-      if (cached) return cached;
-      if (request.mode === 'navigate') {
-        const shell = await cache.match('./index.html');
-        if (shell) return shell;
+      const navigation = request.mode === 'navigate';
+      const cached = await cache.match(request, { ignoreSearch: navigation });
+      if (cached) return clean(cached);
+      if (navigation) {
+        const farmer = /\/farmer(\.html)?$/.test(url.pathname);
+        const shell = await cache.match(farmer ? './farmer.html' : './index.html');
+        if (shell) return clean(shell);
       }
       throw error;
     }
