@@ -199,7 +199,7 @@ async function runSatelliteAnalysis(request, env, cors) {
     const to = new Date(Number.isFinite(before) ? Math.min(before, Date.now()) : Date.now()), from = new Date(to.getTime() - (mapMode ? 45 : 75) * 86400000);
     const iso = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const statsRequest = {
-      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode ? 80 : 55, mosaickingOrder: 'leastCC' } }] },
+      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode ? 100 : 55, mosaickingOrder: 'leastCC' } }] },
       aggregation: { timeRange: { from: iso(from), to: iso(to) }, aggregationInterval: { of: mapMode ? 'P1D' : 'P5D' }, lastIntervalBehavior: 'SHORTEN', resx: 10 / mPerLon, resy: 10 / mPerLat, evalscript: satelliteEvalscript() }
     };
     const statsResponse = await fetch('https://sh.dataspace.copernicus.eu/statistics/v1', {
@@ -220,22 +220,31 @@ async function runSatelliteAnalysis(request, env, cors) {
       // أحدث يوم تظهر فيه 70% على الأقل من أفضل تغطية صافية للقطعة
       const clear = item => item.samples - (item.noData || 0);
       const top = Math.max(...valid.map(clear));
-      const day = valid.find(item => clear(item) >= 0.7 * top).interval.from.slice(0, 10);
+      // أحدث يوم تظهر فيه نصف القطعة على الأقل
+      const chosen = valid.find(item => clear(item) >= 0.5 * top);
+      const day = chosen.interval.from.slice(0, 10), clearPercent = Math.round(100 * clear(chosen) / top);
       const size = m => Math.min(512, Math.max(8, Math.round(m / 10)));
       const width = size((bbox[2] - bbox[0]) * mPerLon), height = size((bbox[3] - bbox[1]) * mPerLat);
-      const imageResponse = await fetch('https://sh.dataspace.copernicus.eu/api/v1/process', {
-        method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'image/png' },
-        body: JSON.stringify({
-          input: { bounds: statsRequest.input.bounds, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: `${day}T00:00:00Z`, to: `${day}T23:59:59Z` } } }] },
-          output: { width, height, responses: [{ identifier: 'default', format: { type: 'image/png' } }] },
-          evalscript: satelliteImageEvalscript()
-        }), signal: AbortSignal.timeout(45000)
-      });
-      if (!imageResponse.ok) return json({ error: `تعذر إنشاء صورة المؤشرات (HTTP ${imageResponse.status}).` }, 502, cors);
-      const bytes = new Uint8Array(await imageResponse.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
-      return json({ ok: true, mode: 'map', acquisitionDate: day, bbox, width, height, image: btoa(binary) }, 200, cors);
+      const render = async evalscript => {
+        const response = await fetch('https://sh.dataspace.copernicus.eu/api/v1/process', {
+          method: 'POST', headers: { Authorization: `Bearer ${tokenData.access_token}`, 'Content-Type': 'application/json', Accept: 'image/png' },
+          body: JSON.stringify({
+            input: { bounds: statsRequest.input.bounds, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: `${day}T00:00:00Z`, to: `${day}T23:59:59Z` } } }] },
+            output: { width, height, responses: [{ identifier: 'default', format: { type: 'image/png' } }] }, evalscript
+          }), signal: AbortSignal.timeout(45000)
+        });
+        if (!response.ok) return null;
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        return btoa(binary);
+      };
+      const trueColor = `//VERSION=3
+function setup(){return {input:[{bands:["B02","B03","B04","dataMask"]}],output:{bands:4,sampleType:"UINT8"}};}
+function evaluatePixel(s){const e=v=>Math.round(Math.min(1,2.5*v)*255);return [e(s.B04),e(s.B03),e(s.B02),s.dataMask?255:0];}`;
+      const [image, rgbImage] = await Promise.all([render(satelliteImageEvalscript()), render(trueColor)]);
+      if (!image) return json({ error: 'تعذر إنشاء صورة المؤشرات.' }, 502, cors);
+      return json({ ok: true, mode: 'map', acquisitionDate: day, clearPercent, bbox, width, height, image, rgb: rgbImage }, 200, cors);
     }
     const best = valid[0];
     const ndviClass = best.ndvi < 0.2 ? 'غطاء نباتي ضعيف أو تربة ظاهرة' : best.ndvi < 0.45 ? 'غطاء نباتي متوسط' : 'غطاء نباتي نشط';
