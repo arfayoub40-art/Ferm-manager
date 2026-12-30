@@ -256,7 +256,7 @@
    +'.fm-map .bar{display:flex;flex-wrap:wrap;gap:6px;padding:8px;align-items:center}.fm-map button,.fm-map select{padding:8px 10px;border:1px solid #b8c9bd;border-radius:8px;background:#fff;color:#1b2b20;font:inherit}'
    +'.fm-map button.on{background:#2e7d32;color:#fff}.fm-map .canvas{flex:1;min-height:0;direction:ltr}.fm-map .info{padding:8px;font-size:14px}.fm-map .leaflet-popup-content{direction:rtl;text-align:right}'
    +'.fm-map .legend{display:flex;flex-wrap:wrap;gap:10px;padding:4px 8px;font-size:12px}.fm-map .legend i{display:inline-block;width:14px;height:14px;border-radius:3px;margin-inline-end:4px;vertical-align:middle}'
-   +'.fm-map .list{max-height:24vh;overflow:auto;padding:0 8px}.fm-map .list button{display:flex;justify-content:space-between;gap:8px;width:100%;margin-bottom:4px;text-align:right}.fm-map .list b{color:#c62828}'
+   +'.fm-map .list:has(.chart){max-height:52vh!important}.fm-map .list{max-height:24vh;overflow:auto;padding:0 8px}.fm-map .list button{display:flex;justify-content:space-between;gap:8px;width:100%;margin-bottom:4px;text-align:right}.fm-map .list b{color:#c62828}'
    +'.fm-map .fm-label{direction:rtl;text-align:center;line-height:1.2;padding:2px 6px;font-size:12px;border:0;background:rgba(255,255,255,.92);transform-origin:center}.fm-label b{display:block;font-size:13px}.fm-label::before{display:none}.fm-map.far .fm-label span{display:none}'
    +'.fm-map input[type=search],.fm-map input[type=date]{padding:6px 8px;border:1px solid #b8c9bd;border-radius:8px;font:inherit;font-size:13px;max-width:11em}.fm-map [hidden]{display:none!important}'
    +'.fm-map .item{border:1px solid #ddd;border-inline-start:5px solid #c62828;border-radius:8px;padding:6px;margin-bottom:6px;font-size:13px}.fm-map .item.r1{border-inline-start-color:#2e7d32}.fm-map .item.r2{border-inline-start-color:#90a4ae}.fm-map .case{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.fm-map .case button,.fm-map .case select{width:auto;font-size:12px;padding:4px 6px}'
@@ -289,7 +289,7 @@
       +(saved(p)?`<br>📅 أحدث صورة: ${esc(saved(p).date)}`:'')
       +`<br><button type="button" class="btn" data-indices="${esc(p.id)}">🎨 إظهار ألوان المؤشرات ومناطق المشاكل</button>`
       +`<br><button type="button" class="btn" data-weather="${esc(p.id)}">💧 السقي والطقس</button>`
-      +`<br><button type="button" class="btn" data-trend="${esc(p.id)}">📈 تطور القطعة</button>`
+      +`<br><button type="button" class="btn" data-trend="${esc(p.id)}">📈 المنحنيات البيانية</button>`
       +`<br><button type="button" class="btn" data-compare="${esc(p.id)}">📅 مقارنة بين تاريخين</button>`
       +`<br><button type="button" class="btn" data-satellite-analyze="${esc(p.id)}">🛰️ تحليل حالة النبات بالأقمار الصناعية</button>`
       +`<br><b>إحداثيات GPS:</b> ${Number(p.gps_lat).toFixed(7)}, ${Number(p.gps_lng).toFixed(7)}`
@@ -348,17 +348,50 @@
         info.textContent='';
       }catch(e){info.textContent='تعذر جلب الطقس. تحقق من الاتصال.';}
     }
+    async function satelliteSeries(p){
+      try{
+        const user=window.firebaseAuth?.currentUser,boundary=boundaryOf(p);
+        if(user&&boundary){
+          const res=await fetch(satelliteUrl,{method:'POST',headers:{Authorization:'Bearer '+await user.getIdToken(),'Content-Type':'application/json'},body:JSON.stringify({mode:'series',plot:{id:p.id},geometry:toGeoJSON(boundary)})});
+          const r=await res.json();if(res.ok&&r.series)return {rows:r.series,note:''};
+        }
+      }catch(e){}
+      const rows=[];
+      for(const d of history(p)){try{await decode(d);const row={date:d.date};for(const k of Object.keys(INDICES)){const r=analyzeGrid(d,k);if(r)row[k]=r.median;}rows.push(row);}catch(e){}}
+      return {rows,note:'تعذر جلب السلسلة الكاملة، فالمعروض من الصور المحفوظة على الجهاز فقط (تأكد من نشر diagnosis-worker).'};
+    }
+    async function weatherSeries(p){
+      const res=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${Number(p.gps_lat)}&longitude=${Number(p.gps_lng)}&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,et0_fao_evapotranspiration&past_days=92&forecast_days=1&timezone=auto`);
+      const d=(await res.json()).daily;if(!res.ok||!d)throw new Error('weather');
+      return d.time.map((date,i)=>({date,tmax:d.temperature_2m_max[i],tmin:d.temperature_2m_min[i],rain:d.precipitation_sum[i],et0:d.et0_fao_evapotranspiration[i]}));
+    }
+    const METRICS={veg:{label:'🌿 الغطاء النباتي والكلوروفيل والرطوبة',lines:[['ndvi','الغطاء NDVI','#2e7d32'],['ndre','الكلوروفيل NDRE','#8e24aa'],['ndmi','الرطوبة NDMI','#1565c0']]},
+      temp:{label:'🌡️ درجات الحرارة (°م)',weather:true,lines:[['tmax','العظمى','#c62828'],['tmin','الصغرى','#1565c0']]},
+      rain:{label:'🌧️ الأمطار (مم)',weather:true,lines:[['rain','المطر','#1565c0']]},
+      et0:{label:'💧 التبخر المرجعي ET0 (مم)',weather:true,lines:[['et0','ET0','#ef6c00']]}};
+    function lineChart(rows,lines){
+      const values=rows.flatMap(r=>lines.map(l=>r[l[0]])).filter(Number.isFinite);
+      if(!values.length)return '<p>لا توجد بيانات كافية.</p>';
+      const lo=Math.min(0,...values),hi=Math.max(...values,lo+.1),t0=Date.parse(rows[0].date),span=Date.parse(rows[rows.length-1].date)-t0||1;
+      const x=r=>36+(Date.parse(r.date)-t0)/span*310,y=v=>150-(v-lo)/(hi-lo)*135,fmt=v=>hi>2?Math.round(v):v.toFixed(2);
+      const grid=[0,.5,1].map(f=>{const v=lo+(hi-lo)*f;return `<line x1="36" x2="346" y1="${y(v)}" y2="${y(v)}" stroke="#ddd"/><text x="32" y="${y(v)+3}" font-size="10" text-anchor="end">${fmt(v)}</text>`;}).join('');
+      const dates=[rows[0],rows[Math.floor(rows.length/2)],rows[rows.length-1]].map(r=>`<text x="${x(r)}" y="166" font-size="10" text-anchor="middle">${r.date.slice(5)}</text>`).join('');
+      const paths=lines.map(([k,,color])=>{const pts=rows.filter(r=>Number.isFinite(r[k]));return `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.map(r=>x(r)+','+y(r[k])).join(' ')}"/>`+(pts.length<30?pts.map(r=>`<circle cx="${x(r)}" cy="${y(r[k])}" r="3" fill="${color}"><title>${r.date}: ${r[k].toFixed(2)}</title></circle>`).join(''):'');}).join('');
+      const last=lines.map(([k,label,color])=>{const r=[...rows].reverse().find(r=>Number.isFinite(r[k]));return r?`<span style="color:${color}">● ${label}: <b style="color:${color}">${r[k].toFixed(2)}</b></span>`:'';}).join(' &nbsp; ');
+      return `<svg viewBox="0 0 360 172" style="width:100%;max-width:640px;direction:ltr">${grid}${paths}${dates}</svg><p>${last}</p>`;
+    }
     async function showTrend(p){
-      drawId++;const points=[];
-      for(const d of history(p)){try{await decode(d);const r=analyzeGrid(d,'ndvi');if(r)points.push({date:d.date,v:r.median});}catch(e){}}
-      if(!box.isConnected)return;
-      const x=i=>30+(points.length<2?150:i*300/(points.length-1)),y=v=>100-Math.max(0,Math.min(1,v))*90;
-      const svg=points.length?`<svg viewBox="0 0 360 122" style="width:100%;max-width:520px;direction:ltr"><polyline fill="none" stroke="#2e7d32" stroke-width="3" points="${points.map((q,i)=>x(i)+','+y(q.v)).join(' ')}"/>${points.map((q,i)=>`<circle cx="${x(i)}" cy="${y(q.v)}" r="4" fill="#2e7d32"/><text x="${x(i)}" y="${y(q.v)-8}" font-size="10" text-anchor="middle">${q.v.toFixed(2)}</text><text x="${x(i)}" y="118" font-size="9" text-anchor="middle">${q.date.slice(5)}</text>`).join('')}</svg>`:'<p>لا توجد صور بعد.</p>';
-      const el=panel(`${name(p)} — تطور NDVI`,svg+'<br><button type="button" class="older">⬇ جلب صور أقدم</button>');
-      el.querySelector('.older').onclick=async e=>{e.target.disabled=true;
-        try{for(let i=0;i<3&&box.isConnected;i++){const first=history(p)[0];info.textContent=`⏳ صورة ${i+1}/3`;await fetchIndices(p,first&&new Date(Date.parse(first.date)-9*86400000).toISOString().slice(0,10));}info.textContent='';}
-        catch(err){info.textContent=err.message||String(err);}
-        if(box.isConnected)showTrend(p);};
+      const el=panel(`${name(p)} — المنحنيات (3 أشهر)`,`<select class="metric">${Object.entries(METRICS).map(([k,m])=>`<option value="${k}">${m.label}</option>`).join('')}</select><div class="chart">⏳</div>`);
+      const select=el.querySelector('.metric'),chart=el.querySelector('.chart'),cache={};
+      const show=async()=>{
+        const metric=METRICS[select.value],kind=metric.weather?'weather':'veg';chart.textContent='⏳ جارٍ الجلب...';
+        try{
+          cache[kind]=cache[kind]||(metric.weather?{rows:await weatherSeries(p),note:''}:await satelliteSeries(p));
+          if(METRICS[select.value]!==metric||!chart.isConnected)return;
+          chart.innerHTML=lineChart(cache[kind].rows,metric.lines)+(cache[kind].note?`<small>${cache[kind].note}</small>`:'');
+        }catch(e){chart.textContent='تعذر جلب البيانات. تحقق من الاتصال.';}
+      };
+      select.onchange=show;await show();
     }
     /* جولة المعاينة: المسافة والاتجاه إلى أقرب منطقة ضعيفة */
     function toggleTour(){
