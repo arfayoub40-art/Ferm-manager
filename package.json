@@ -1,0 +1,26 @@
+{
+  "name": "farm-manager-dz-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FARM MANAGER DZ - Windows desktop app",
+  "author": "FARM MANAGER DZ",
+  "main": "main.js",
+  "scripts": { "start": "electron .", "dist": "electron-builder --win nsis --x64 --publish never" },
+  "devDependencies": { "electron": "^33.4.11", "electron-builder": "^25.1.8" },
+  "build": {
+    "appId": "com.fermmanager.dz.desktop",
+    "productName": "FARM MANAGER DZ",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.js", "preload.js", "server.js", "package.json"],
+    "extraResources": [{ "from": "www", "to": "www" }],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.ico" },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "artifactName": "Farm-Manager-DZ-Setup-${version}.exe"
+    }
+  }
+}
