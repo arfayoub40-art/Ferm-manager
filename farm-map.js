@@ -41,7 +41,7 @@
   const idxKey=p=>`fm_idx_${companyUid||''}_${p.id}`;
   const boundaryOf=p=>p.boundary?.length>2?p.boundary:circleBoundary(p);
   const shapeOf=b=>b.map(x=>`${Number(x.lat).toFixed(5)},${Number(x.lng).toFixed(5)}`).join(';');
-  const memory=new Map();
+  const memory=new Map(),viewed=new Map();
   function history(p){
     const k=idxKey(p),b=boundaryOf(p);let list=memory.get(k);
     if(!list){try{list=JSON.parse(read(k))||[];}catch(e){list=[];}if(!Array.isArray(list))list=[list];}
@@ -79,6 +79,8 @@
     const c=compareGrids(oldD,newD,'ndvi'),stage=stageOf(p,newD.date),all=readAlerts();
     delete all[String(p.id)];
     if(c&&!['النضج','الحصاد'].includes(stage)&&(c.median<=-.1||c.down>=15))all[String(p.id)]={name:name(p),farmer:p.farmer||'',from:oldD.date,to:newD.date,median:c.median,down:c.down};
+    const a=all[String(p.id)];
+    if(a)window.farmNotify(`تراجع مؤشر النبات: ${a.name}`,`تراجع ${a.down}% من المساحة بين ${a.from} و ${a.to}. تحتاج معاينة.`,`ndvi-${p.id}-${a.to}`);
     write(alertsKey(),JSON.stringify(all));
   }
   function decode(d){
@@ -157,7 +159,7 @@
     return new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>{const {c,g}=surface(d,boundary);g.imageSmoothingQuality='high';g.drawImage(img,0,0,c.width,c.height);resolve(c.toDataURL());};img.onerror=()=>reject(new Error('صورة تالفة'));img.src='data:image/png;base64,'+d.rgb;});
   }
   const ageText=date=>{const n=Math.round((Date.parse(localToday())-Date.parse(date))/86400000);return n<=0?'اليوم':n===1?'أمس':`قبل ${n} يوم`;};
-  async function fetchIndices(p,before){
+  async function fetchIndices(p,before,viewOnly){
     const boundary=boundaryOf(p);
     if(!boundary)throw new Error('لا توجد حدود: أدخل المساحة بالهكتار أو ارسم الحدود.');
     const user=window.firebaseAuth?.currentUser;
@@ -168,9 +170,86 @@
     if(!r.image)throw new Error('خدمة التحليل لم تُحدّث بعد: أعد نشر diagnosis-worker.');
     const d={date:r.acquisitionDate,bbox:r.bbox,image:r.image,rgb:r.rgb,clear:r.clearPercent,shape:shapeOf(boundary)};
     if(before&&d.date>=before)throw new Error('خدمة التحليل لم تُحدّث بعد: أعد نشر diagnosis-worker.');
-    keep(p,d);await checkDecline(p);
+    keep(p,d);if(!viewOnly)await checkDecline(p);
     return d;
   }
+
+  /* إشعارات الهاتف: إضافة Capacitor داخل APK، وإشعارات المتصفح خارجه */
+  const nativeNotes=()=>window.Capacitor?.isNativePlatform?.()?window.Capacitor.Plugins?.LocalNotifications:null;
+  window.farmNotify=async(title,body,key)=>{
+    try{
+      const native=nativeNotes();
+      if(native){
+        if((await native.checkPermissions()).display!=='granted')return false;
+        const id=[...String(key||title+body)].reduce((h,c)=>(h*31+c.charCodeAt(0))|0,7)&0x7fffffff;
+        await native.schedule({notifications:[{id,title,body}]});return true;
+      }
+      if(!('Notification'in window)||Notification.permission!=='granted')return false;
+      const reg=await navigator.serviceWorker?.getRegistration?.();
+      reg?await reg.showNotification(title,{body,tag:key}):new Notification(title,{body,tag:key});return true;
+    }catch(e){console.warn('Notification failed',e);return false;}
+  };
+  window.farmEnablePermissions=async()=>{
+    let notes=false;
+    try{
+      const native=nativeNotes();
+      if(native)notes=(await native.requestPermissions()).display==='granted';
+      else if('Notification'in window)notes=(await Notification.requestPermission())==='granted';
+    }catch(e){console.warn(e);}
+    const gps=await new Promise(done=>navigator.geolocation?navigator.geolocation.getCurrentPosition(()=>done(true),()=>done(false),{timeout:15000}):done(false));
+    if(notes)await window.farmNotify('التسيير الفلاحي','تم تفعيل التنبيهات على هذا الهاتف ✅','farm-test');
+    alert(`التنبيهات: ${notes?'مفعلة ✅':'غير مفعلة ❌'}\nالموقع GPS: ${gps?'مفعل ✅':'غير مفعل ❌'}${notes&&gps?'':'\nإن رفضت سابقاً: إعدادات الهاتف ← التطبيقات ← التسيير الفلاحي ← الأذونات.'}`);
+  };
+
+  /* متابعة المناطق: القمر يفتح الحالة، والزيارة الميدانية (المتزامنة بين الأجهزة) تثبتها */
+  const CAUSES=['نقص السقي','نقص التغذية','مرض أو حشرات','ملوحة التربة','أعشاب ضارة','سبب آخر'];
+  const metres=(a,b)=>Math.hypot((a.lat-b.lat)*111320,(a.lng-b.lng)*111320*Math.cos(a.lat*Math.PI/180));
+  function fieldReports(p){
+    const out=[];
+    for(const v of get('field_visits').filter(v=>visitMatchesPlot(v,p)))
+      for(const m of String(v.problems||'').matchAll(/#SAT (\d{4}-\d\d-\d\d) @(-?[\d.]+),(-?[\d.]+) \| النتيجة: (مؤكد|إنذار خاطئ)(?: \| السبب: ([^\n|]+))?/g))
+        out.push({image:m[1],lat:Number(m[2]),lng:Number(m[3]),real:m[4]==='مؤكد',cause:(m[5]||'').trim(),date:String(v.date||'')});
+    return out.sort((a,b)=>b.date.localeCompare(a.date));
+  }
+  function valueAt(d,r,point){
+    const x=Math.floor((point.lng-d.bbox[0])/(d.bbox[2]-d.bbox[0])*d.width),y=Math.floor((d.bbox[3]-point.lat)/(d.bbox[3]-d.bbox[1])*d.height);
+    return x>=0&&y>=0&&x<d.width&&y<d.height?r.values[y*d.width+x]:null;
+  }
+  /* الحالة: جديدة، مؤكدة (مع تطورها في الصور اللاحقة)، أو إنذار خاطئ */
+  function matchCases(zones,reports,latest){
+    const used=new Set();
+    const cases=zones.map(z=>{const i=reports.findIndex((r,i)=>!used.has(i)&&metres(z,r)<=40);if(i<0)return {...z,report:null};
+      reports.forEach((r,j)=>{if(metres(z,r)<=40)used.add(j);});return {...z,report:reports[i]};});
+    reports.forEach((r,i)=>{if(!used.has(i)&&r.real&&latest&&!cases.some(c=>c.report&&metres(c,r)<=40))cases.push({lat:r.lat,lng:r.lng,report:r,gone:true});});
+    return cases.filter(c=>!(c.report&&!c.report.real&&latest&&Date.parse(latest)-Date.parse(c.report.date)>30*86400000));
+  }
+  window.farmMatchCases=matchCases;window.farmFieldReports=fieldReports;
+  async function plotCases(p){
+    const d=saved(p);if(!d)return [];
+    await decode(d);const r=analyzeGrid(d,'ndvi',stageOf(p,d.date));if(!r)return [];
+    const out=[];
+    for(const c of matchCases(r.zones.slice(0,5),fieldReports(p),d.date)){
+      let trend='';
+      if(c.report?.real){
+        const old=history(p).find(x=>x.date===c.report.image);
+        if(d.date<=c.report.image)trend='بانتظار صورة أحدث';
+        else if(old){await decode(old);const o=analyzeGrid(old,'ndvi'),a=o&&valueAt(old,o,c),b=valueAt(d,r,c);
+          if(a!==null&&b!==null)trend=b-a>.05?'📈 تحسنت':b-a<-.05?'📉 ساءت':'➖ لم تتغير';}
+        else trend=c.gone?'📈 لم تعد ضعيفة':'➖ ما زالت ضعيفة';
+      }
+      out.push({...c,plot:p,date:d.date,trend});
+    }
+    return out;
+  }
+  async function notifyCases(p){
+    const open=(await plotCases(p)).filter(c=>!c.report),d=saved(p),key='fm_case_n_'+p.id;
+    if(!open.length||!d||read(key)===d.date)return;
+    if(await window.farmNotify(`🚨 قطعة تحتاج معاينة: ${p.plot_code||name(p)}`,`${p.farmer||''}: ${open.length} منطقة ضعيفة في صورة ${d.date}`,`case-${p.id}-${d.date}`))write(key,d.date);
+  }
+  const caseControls=c=>{
+    const tag=`#SAT ${c.date} @${c.lat.toFixed(6)},${c.lng.toFixed(6)}`;
+    return `<span class="case"><select>${CAUSES.map(x=>`<option>${x}</option>`).join('')}</select> <button type="button" data-case="${esc(c.plot.id)}" data-tag="${esc(tag)}" data-real="1">✅ المشكل موجود</button> <button type="button" data-case="${esc(c.plot.id)}" data-tag="${esc(tag)}">❌ إنذار خاطئ</button></span>`;
+  };
 
   const style=document.createElement('style');
   style.textContent='.fm-map{position:fixed;inset:0;z-index:100000;display:flex;flex-direction:column;background:#fff;color:#1b2b20;direction:rtl;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}'
@@ -178,6 +257,17 @@
    +'.fm-map button.on{background:#2e7d32;color:#fff}.fm-map .canvas{flex:1;min-height:0;direction:ltr}.fm-map .info{padding:8px;font-size:14px}.fm-map .leaflet-popup-content{direction:rtl;text-align:right}'
    +'.fm-map .legend{display:flex;flex-wrap:wrap;gap:10px;padding:4px 8px;font-size:12px}.fm-map .legend i{display:inline-block;width:14px;height:14px;border-radius:3px;margin-inline-end:4px;vertical-align:middle}'
    +'.fm-map .list{max-height:24vh;overflow:auto;padding:0 8px}.fm-map .list button{display:flex;justify-content:space-between;gap:8px;width:100%;margin-bottom:4px;text-align:right}.fm-map .list b{color:#c62828}'
+   +'.fm-map .fm-label{direction:rtl;text-align:center;line-height:1.2;padding:2px 6px;font-size:12px;border:0;background:rgba(255,255,255,.92);transform-origin:center}.fm-label b{display:block;font-size:13px}.fm-label::before{display:none}.fm-map.far .fm-label span{display:none}'
+   +'.fm-map input[type=search],.fm-map input[type=date]{padding:6px 8px;border:1px solid #b8c9bd;border-radius:8px;font:inherit;font-size:13px;max-width:11em}.fm-map [hidden]{display:none!important}'
+   +'.fm-map .item{border:1px solid #ddd;border-inline-start:5px solid #c62828;border-radius:8px;padding:6px;margin-bottom:6px;font-size:13px}.fm-map .item.r1{border-inline-start-color:#2e7d32}.fm-map .item.r2{border-inline-start-color:#90a4ae}.fm-map .case{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.fm-map .case button,.fm-map .case select{width:auto;font-size:12px;padding:4px 6px}'
+   +'.fm-map .m{display:none}'
+   +'@media(max-width:700px){.fm-map .m{display:inline-block}.fm-map .bar{gap:4px;padding:4px;flex:none}.fm-map button,.fm-map select{padding:6px 8px;font-size:13px}'
+   +'.fm-map .bar:first-child select,.fm-map .bar+.bar,.fm-map .legend,.fm-map .list{display:none}'
+   +'.fm-map.tools .bar:first-child select{display:block}.fm-map.tools .bar+.bar,.fm-map.tools .legend{display:flex}.fm-map.tools .legend{font-size:11px;gap:6px}'
+   +'.fm-map.sheet .list,.fm-map .list:has(.back){display:block;max-height:40vh}.fm-map .list button{flex-wrap:wrap;font-size:12px}'
+   +'.fm-map .info{padding:3px 8px;font-size:12px}.fm-map .info:empty{display:none}.fm-date{font-size:10px;padding:2px 4px}'
+   +'.fm-map .leaflet-popup-content{max-height:38vh;overflow:auto;font-size:12px;margin:8px 10px;width:220px!important}}'
+   +'@media(max-width:700px){.fm-map .bar:first-child{flex-wrap:nowrap;padding:6px}.fm-map .bar:first-child>button{min-width:42px;height:42px;padding:0;flex:none;font-size:0}.fm-map .bar:first-child>button::before{font-size:20px}.fm-map [data-a="close"]::before{content:"✕"}.fm-map [data-a="me"]::before{content:"📍"}.fm-map [data-a="cases"]::before{content:"🚨"}.fm-map [data-a="tools"]::before{content:"☰"}.fm-map [data-a="sheet"]::before{content:"📋"}.fm-map [data-a="perm"]::before{content:"🔔"}.fm-map [data-a="latest"]::before{content:"↩"}.fm-map [data-a="ok"]::before{content:"✔"}.fm-map .bar:first-child input[type=search]{flex:1;min-width:0;height:42px;max-width:none}.fm-map .when,.fm-map [data-a="sheet"],.fm-map [data-a="perm"],.fm-map [data-a="latest"]{display:none}.fm-map.tools .bar:first-child{flex-wrap:wrap}.fm-map.tools .when,.fm-map.tools [data-a="sheet"],.fm-map.tools [data-a="perm"],.fm-map.tools [data-a="latest"]{display:inline-block}}'
    +'.fm-zone{background:#c62828;color:#fff;border:2px solid #fff;border-radius:50%;text-align:center;line-height:18px;font-weight:700}.fm-map table{width:100%;font-size:12px;border-collapse:collapse}.fm-map td,.fm-map th{padding:2px 4px;border-bottom:1px solid #ddd}.fm-date{direction:rtl;text-align:center;font-size:12px;font-weight:700}';
   document.head.appendChild(style);
 
@@ -196,6 +286,7 @@
       +row('آخر معاينة',v.date?`${v.date} (منذ ${h.age} يوم)`:'لا توجد')+row('الآفات',v.pests)+row('المشاكل',v.problems)+row('التوصيات',v.recommendations)+row('الزيارة القادمة',v.next_date)
       +[['رمز القطعة',p.plot_code],['البلدية',p.commune],['تاريخ الزرع',p.sowing_date],['نوعية البذور',p.seed_quality],['الجيل',p.seed_generation],['كثافة البذور',p.seed_dose_per_ha],['طريقة الزراعة',p.sowing_method],['التربة',p.soil_type],['السقي',p.irrigation_source],['الاستغلال',p.ownership],['ملاحظات',p.notes]].map(([a,b])=>row(a,b)).join('')+`<br><button type="button" class="btn" data-plot-card="${esc(p.id)}">📚 البطاقة الكاملة</button>`
       +`<br><button type="button" class="btn" data-save-circle="${esc(p.id)}">⭕ اعتماد حدود المحور الدائرية</button>`
+      +(saved(p)?`<br>📅 أحدث صورة: ${esc(saved(p).date)}`:'')
       +`<br><button type="button" class="btn" data-indices="${esc(p.id)}">🎨 إظهار ألوان المؤشرات ومناطق المشاكل</button>`
       +`<br><button type="button" class="btn" data-weather="${esc(p.id)}">💧 السقي والطقس</button>`
       +`<br><button type="button" class="btn" data-trend="${esc(p.id)}">📈 تطور القطعة</button>`
@@ -213,7 +304,7 @@
     const picking=typeof options.pick==='function';
     const canPlace=!picking&&(currentRole==='admin'||canDoAction('land_plots','update'));
     const box=document.createElement('div');box.className='fm-map';
-    box.innerHTML=`<div class="bar"><button type="button" data-a="close">✕ إغلاق</button><button type="button" data-a="me">📍 موقعي</button>
+    box.innerHTML=`<div class="bar"><button type="button" data-a="close">✕ إغلاق</button><button type="button" data-a="me">📍 موقعي</button>${picking?'':'<input type="search" data-a="search" list="fm-plots" placeholder="🔎 رقم القطعة أو الفلاح"><datalist id="fm-plots"></datalist><label class="when">📅 <input type="date" data-a="date"></label><button type="button" data-a="latest" hidden>↩ الأحدث</button><button type="button" data-a="cases">🚨 المتابعة</button><button type="button" class="m" data-a="tools">☰ الأدوات</button><button type="button" class="m" data-a="sheet">📋 القطع</button><button type="button" data-a="perm">🔔 الأذونات</button>'}
       ${picking?'<button type="button" data-a="ok">✔ تأكيد الموقع</button>':`<select data-a="filter"><option value="">كل القطع</option><option value="سيء">🔴 حالة سيئة</option><option value="متوسط">🟠 متوسطة</option><option value="جيد">🟢 جيدة</option><option value="overdue">⏰ بدون معاينة منذ ${OVERDUE_DAYS} يوماً</option></select>`}
       ${canPlace?'<select data-a="place"><option value="">تحديد/تغيير موقع قطعة…</option></select>':''}</div>
       ${picking?'':`<div class="bar"><select data-a="layer"><option value="">ألوان المعاينة الميدانية</option><option value="rgb">الصورة الحقيقية (Sentinel-2)</option>${Object.entries(INDICES).map(([k,v])=>`<option value="${k}">${v.label}</option>`).join('')}</select><button type="button" data-a="refresh">🛰️ تحديث المؤشرات</button><button type="button" data-a="tour">🚶 جولة المعاينة</button><label>الشفافية <input type="range" data-a="opacity" min="30" max="100" value="90"></label><label><input type="checkbox" data-a="auto"> فتح الخريطة عند التشغيل</label></div><div class="legend"></div>`}
@@ -224,15 +315,16 @@
     const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'}).addTo(map);
     const streets=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
     L.control.layers({'قمر صناعي':satellite,'خريطة':streets}).addTo(map);
+    map.on('zoomend',()=>box.classList.toggle('far',map.getZoom()<15));
     map.createPane('fmIndex').style.zIndex=350;
     const markers=L.layerGroup().addTo(map);
-    let drawId=0,fitted=false,tourZones=[],watch=null,busy=false;
+    let drawId=0,viewDate='',fitted=false,tourZones=[],watch=null,busy=false;
     /* تجديد تلقائي ما دامت الخريطة مفتوحة */
-    function autoRefresh(){
+    function autoRefresh(event,maxAge=6*3600000){
       if(!box.isConnected){clearInterval(timer);document.removeEventListener('visibilitychange',autoRefresh);window.removeEventListener?.('online',autoRefresh);return;}
-      if(picking||busy||document.hidden||navigator.onLine===false||!window.firebaseAuth?.currentUser||box.querySelector('.list .back'))return;
+      if(picking||busy||document.hidden||navigator.onLine===false||!window.firebaseAuth?.currentUser||viewDate||box.querySelector('.list .back'))return;
       const checked=p=>Number(read('fm_idx_checked_'+p.id)||0);
-      const stale=visiblePlots().filter(boundaryOf).filter(p=>Date.now()-checked(p)>6*3600000).sort((a,b)=>checked(a)-checked(b)).slice(0,10);
+      const stale=visiblePlots().filter(boundaryOf).filter(p=>Date.now()-checked(p)>maxAge).sort((a,b)=>checked(a)-checked(b)).slice(0,10);
       if(stale.length)refresh(stale,true);
     }
     const timer=picking?0:setInterval(autoRefresh,15*60000);
@@ -302,18 +394,17 @@
       if(!key)return;
       const rows=[];tourZones=[];
       for(const p of plots){
-        const d=saved(p);if(!d)continue;
+        const d=viewDate?viewed.get(p.id+'|'+viewDate):saved(p);if(!d)continue;
         const index=key==='rgb'?'ndvi':key;
         let r,url;try{await decode(d);r=analyzeGrid(d,index,stageOf(p,d.date));if(!r)continue;url=key==='rgb'?(d.rgb?await trueColorImage(d,boundaryOf(p)):null):colorImage(d,key,r.values,boundaryOf(p));}catch(e){continue;}
         if(id!==drawId||!box.isConnected)return;
         if(!r)continue;
         const bounds=[[d.bbox[1],d.bbox[0]],[d.bbox[3],d.bbox[2]]];
         if(url)L.imageOverlay(url,bounds,{pane:'fmIndex',opacity:Number(q('opacity').value)/100}).addTo(markers);
-        L.tooltip({permanent:true,direction:'bottom',className:'fm-date'}).setLatLng([d.bbox[1],(d.bbox[0]+d.bbox[2])/2]).setContent(`${esc(name(p))}<br>📅 ${esc(d.date)} (${ageText(d.date)})${d.clear<95?` • صافٍ ${d.clear}%`:''}`).addTo(markers);
         r.zones.slice(0,5).forEach((z,i)=>tourZones.push({lat:z.lat,lng:z.lng,n:i+1,plot:name(p)}));
         r.zones.slice(0,5).forEach(z=>{const lines=zoneOutline(d,z.idx);L.polyline(lines,{color:'#fff',weight:6,interactive:false}).addTo(markers);L.polyline(lines,{color:'#7f0000',weight:3,interactive:false}).addTo(markers);});
         r.zones.slice(0,5).forEach((z,i)=>L.marker([z.lat,z.lng],{icon:L.divIcon({className:'fm-zone',html:String(i+1),iconSize:[22,22]})})
-          .bindPopup(`<b>${esc(name(p))} — منطقة ${i+1}</b><br>الجهة: ${z.side}<br>المساحة التقريبية: ${z.areaHa.toFixed(2)} هكتار<br>متوسط ${key.toUpperCase()}: ${z.mean.toFixed(2)} (وسيط القطعة ${r.median.toFixed(2)})<br>تاريخ الصورة: ${d.date}<br><button type="button" class="btn" data-visit="${esc(p.id)}" data-note="${esc(`منطقة ضعيفة (${key.toUpperCase()} ${z.mean.toFixed(2)}، صورة ${d.date}) جهة ${z.side}، حوالي ${z.areaHa.toFixed(2)} هكتار، الإحداثيات ${z.lat.toFixed(6)}, ${z.lng.toFixed(6)}`)}">📝 تسجيل معاينة لهذه المنطقة</button><br><a href="https://www.google.com/maps/dir/?api=1&destination=${z.lat},${z.lng}" target="_blank" rel="noopener">🧭 الطريق إلى المنطقة</a>`).addTo(markers));
+          .bindPopup(`<b>${esc(name(p))} — منطقة ${i+1}</b><br>الجهة: ${z.side}<br>المساحة التقريبية: ${z.areaHa.toFixed(2)} هكتار<br>متوسط ${key.toUpperCase()}: ${z.mean.toFixed(2)} (وسيط القطعة ${r.median.toFixed(2)})<br>تاريخ الصورة: ${d.date}<br>${caseControls({plot:p,date:d.date,lat:z.lat,lng:z.lng})}<br><a href="https://www.google.com/maps/dir/?api=1&destination=${z.lat},${z.lng}" target="_blank" rel="noopener">🧭 الطريق إلى المنطقة</a>`).addTo(markers));
         rows.push({p,r,d,bounds});
       }
       rows.sort((a,b)=>b.r.badPercent-a.r.badPercent).forEach(x=>{
@@ -322,8 +413,31 @@
         b.onclick=()=>map.fitBounds(x.bounds,{maxZoom:18});list.appendChild(b);
       });
       if(rows.length&&!fitted){fitted=true;map.invalidateSize();map.fitBounds(rows.flatMap(x=>x.bounds),{padding:[48,48],maxZoom:18});}
-      const missing=plots.length-rows.length;
-      info.textContent=missing?`${missing} قطعة بدون صورة مؤشرات. اضغط «تحديث المؤشرات».`:(rows.length?`أحدث صورة: ${rows.map(x=>x.d.date).sort().pop()} — القطع مرتبة حسب أولوية المعاينة.`:'');
+      const dates=rows.map(x=>x.d.date).sort(),missing=plots.length-rows.length;
+      q('date').value=viewDate||dates[dates.length-1]||'';q('latest').hidden=!viewDate;
+      const span=dates.length?(dates[0]===dates[dates.length-1]?dates[0]:`${dates[0]} إلى ${dates[dates.length-1]}`):'';
+      info.textContent=(viewDate?`عرض تاريخ ${viewDate}. `:'')+(span?`صورة القمر: ${span}${viewDate?'':` (${ageText(dates[dates.length-1])})`}. `:'')+(missing?`${missing} قطعة بدون صورة.`:'');
+    }
+    /* تاريخ الرؤية: أحدث صورة صافية في ذلك اليوم أو قبله */
+    async function showDate(date){
+      if(!date||date>=localToday()){viewDate='';draw(false);return;}
+      viewDate=date;drawId++;
+      const before=new Date(Date.parse(date)+86400000).toISOString().slice(0,10),center=map.getCenter();
+      const plots=visiblePlots().filter(boundaryOf).sort((a,b)=>map.distance(center,pos(a))-map.distance(center,pos(b))).slice(0,10);
+      let error='';
+      for(const p of plots){
+        const key=p.id+'|'+date;if(viewed.has(key))continue;
+        info.textContent=`⏳ جلب صورة ${date}: ${name(p)}`;
+        try{viewed.set(key,history(p).find(d=>d.date===date)||await fetchIndices(p,before,true));}catch(e){error=e.message||String(e);}
+        if(!box.isConnected||viewDate!==date)return;
+      }
+      draw(false);if(error)alert(error);
+    }
+    function findPlot(text){
+      const t=String(text).trim().toLowerCase();if(!t)return;
+      const list=get('land_plots').filter(hasGps),label=p=>`${p.plot_code||p.plot_name||''} — ${p.farmer||''}`.toLowerCase();
+      const p=list.find(p=>label(p)===t)||list.find(p=>String(p.plot_code||'').toLowerCase()===t)||list.find(p=>label(p).includes(t));
+      if(p)map.setView(pos(p),17);else info.textContent='لم أجد قطعة بهذا الرقم أو الاسم.';
     }
     function recordVisit(id,note){
       const p=get('land_plots').find(x=>String(x.id)===id);if(!p)return;
@@ -337,6 +451,22 @@
         if(!form.elements.farmer.value)alert('فلاح هذه القطعة غير موجود في قائمة الفلاحين: اختره يدوياً.');
         form.scrollIntoView({block:'start'});
       },60);
+    }
+    function bindCases(root){
+      root.querySelectorAll('[data-case]').forEach(button=>button.onclick=()=>{
+        const real=!!button.dataset.real,cause=button.closest('.case').querySelector('select').value;
+        recordVisit(button.dataset.case,`${button.dataset.tag} | النتيجة: ${real?'مؤكد | السبب: '+cause:'إنذار خاطئ'}\nملاحظات: `);
+      });
+    }
+    async function showCases(){
+      drawId++;info.textContent='⏳ جارٍ فحص القطع...';const all=[];
+      for(const p of get('land_plots').filter(hasGps).filter(p=>plotInRegion(p,region.value))){try{all.push(...await plotCases(p));}catch(e){}}
+      if(!box.isConnected)return;
+      const rank=c=>!c.report?0:c.report.real?1:2;all.sort((a,b)=>rank(a)-rank(b)||(b.areaHa||0)-(a.areaHa||0));
+      const count=n=>all.filter(c=>rank(c)===n).length;
+      const el=panel(`متابعة المناطق — 🚨 ${count(0)} تنتظر المعاينة • ✅ ${count(1)} مؤكدة • ❌ ${count(2)} إنذار خاطئ`,all.map((c,i)=>`<div class="item r${rank(c)}"><button type="button" data-go="${i}">${esc(c.plot.plot_code||name(c.plot))} — ${esc(c.plot.farmer||'')}${c.areaHa?` • ${c.areaHa.toFixed(2)} هكتار`:''}</button>${!c.report?caseControls(c):c.report.real?`<span>✅ ${esc(c.report.cause)} (${esc(c.report.date)}) • ${c.trend}</span>`:`<span>❌ إنذار خاطئ (${esc(c.report.date)})</span>`}</div>`).join('')||'<p>لا توجد حالات. حدّث المؤشرات أولاً.</p>');
+      el.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{const c=all[b.dataset.go];map.setView([c.lat,c.lng],18);});
+      bindCases(el);info.textContent='';
     }
     async function comparePlot(p,from,to){
       const list=history(p),el=box.querySelector('.list'),key=INDICES[q('layer').value]?q('layer').value:'ndvi';
@@ -368,7 +498,7 @@
       const button=q('refresh');button.disabled=true;busy=true;let done=0;const errors=[];
       for(const p of plots){
         info.textContent=`⏳ ${done+errors.length+1}/${plots.length}: ${name(p)}`;
-        try{await fetchIndices(p);done++;write('fm_idx_checked_'+p.id,String(Date.now()));}catch(e){errors.push(`${name(p)}: ${e.message||e}`);if(/diagnosis-worker|تسجيل الدخول|OAuth/.test(e.message))break;}
+        try{await fetchIndices(p);await notifyCases(p);done++;write('fm_idx_checked_'+p.id,String(Date.now()));}catch(e){errors.push(`${name(p)}: ${e.message||e}`);if(/diagnosis-worker|تسجيل الدخول|OAuth/.test(e.message))break;}
         if(!box.isConnected)return;
       }
       if(!q('layer').value)q('layer').value='ndvi';
@@ -391,7 +521,8 @@
         const h=health(p);
         if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
         points.push(pos(p));
-        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:key&&saved(p)?0:.35,bubblingMouseEvents:true}).bindTooltip(esc(name(p)),{sticky:true}).bindPopup(popup(p)).addTo(markers);
+        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:key&&saved(p)?0:.35,bubblingMouseEvents:true}).bindPopup(popup(p)).addTo(markers);
+        L.tooltip({permanent:true,direction:'top',className:'fm-label',interactive:false}).setLatLng(boundaryOf(p)?[Math.max(...boundaryOf(p).map(b=>Number(b.lat))),Number(p.gps_lng)]:pos(p)).setContent(`<b>${esc(p.plot_code||p.plot_name||'—')}</b><span>${esc(p.farmer||'')}</span>`).addTo(markers);
         L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).addTo(markers);
       });
       if(fit&&points.length)if(points.length===1)map.setView(points[0],18);else if(points.length>1)map.fitBounds(points,{padding:[30,30],maxZoom:18});
@@ -419,8 +550,7 @@
         const b=root.querySelector(`[${attr}]`);
         if(b)b.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===b.getAttribute(attr));if(p){map.closePopup();run(p);}};
       }
-      const visit=root.querySelector('[data-visit]');
-      if(visit)visit.onclick=()=>recordVisit(visit.dataset.visit,visit.dataset.note);
+      bindCases(root);
       const compare=root.querySelector('[data-compare]');
       if(compare)compare.onclick=()=>{const p=get('land_plots').find(x=>String(x.id)===compare.dataset.compare);if(p){map.closePopup();comparePlot(p);}};
       const indices=root.querySelector('[data-indices]');
@@ -511,9 +641,16 @@
     };
     if(q('filter'))q('filter').onchange=()=>draw(true);
     if(!picking){
+      box.querySelector('#fm-plots').innerHTML=get('land_plots').filter(hasGps).map(p=>`<option value="${esc(`${p.plot_code||p.plot_name||''} — ${p.farmer||''}`)}">`).join('');
+      q('search').onchange=()=>findPlot(q('search').value);
+      q('date').max=localToday();q('date').onchange=()=>showDate(q('date').value);
+      q('latest').onclick=()=>{viewDate='';draw(false);autoRefresh();};
+      q('cases').onclick=showCases;
+      q('perm').onclick=window.farmEnablePermissions;
+      for(const [button,cls] of [['tools','tools'],['sheet','sheet']])q(button).onclick=()=>{const on=box.classList.toggle(cls);if(cls==='tools')box.classList.remove('sheet');q(button).classList.toggle('on',on);if(button==='tools')q('sheet').classList.remove('on');map.invalidateSize();};
       q('tour').onclick=toggleTour;
       q('opacity').oninput=()=>draw(false);
-      setTimeout(autoRefresh,800);
+      setTimeout(()=>autoRefresh(null,3600000),800);
       q('layer').onchange=()=>{write('farm_map_layer',q('layer').value);draw(false);};
       q('refresh').onclick=()=>{
         const plots=visiblePlots().filter(boundaryOf).sort((a,b)=>String(saved(a)?.date||'').localeCompare(String(saved(b)?.date||''))).slice(0,20);

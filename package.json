@@ -1,6 +1,6 @@
 {
   "name": "farm-manager-dz",
-  "version": "1.8.0",
+  "version": "2.1.1",
   "description": "التسيير الفلاحي",
   "private": true,
   "scripts": {
@@ -9,7 +9,8 @@
     "test": "node tests/architecture-baseline.test.mjs && node tests/sync-pwa.test.mjs && node tests/worker-smoke.test.mjs && node tests/distribution-flow.test.mjs && node tests/worker-navigation.test.mjs && node tests/branch-entry.test.mjs && node tests/fertilizer-plan.test.mjs && node tests/export-tools.test.mjs && node tests/sowing-diagnosis.test.mjs && node tests/feature-updates.test.mjs && node tests/farmer-name-consistency.test.mjs && node tests/data-safety-desktop.test.mjs && node tests/section-links.test.mjs && node tests/save-reaches-server.test.mjs && node tests/satellite-map.test.mjs"
   },
   "dependencies": {
-    "@capacitor/core": "^7.0.0"
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/local-notifications": "^7.0.7"
   },
   "devDependencies": {
     "@capacitor/android": "^7.6.11",
