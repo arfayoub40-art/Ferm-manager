@@ -8,7 +8,7 @@ const targets = [
   root,
   path.join(root, 'android', 'app', 'src', 'main', 'assets', 'public')
 ];
-const files = ['index.html', 'sw.js', 'auth-rbac.js', 'app-version.js', 'app-version.json'];
+const files = ['index.html', 'sw.js', 'auth-rbac.js', 'app-version.js', 'app-version.json', 'farmer.html', 'farmer.js', 'farmer-admin.js', 'farmer.webmanifest'];
 
 for (const file of files) {
   const source = path.join(sourceDir, file);
