@@ -193,13 +193,13 @@ async function runSatelliteAnalysis(request, env, cors) {
     });
     const tokenData = await tokenResponse.json().catch(() => ({}));
     if (!tokenResponse.ok || !tokenData.access_token) return json({ error: tokenResponse.status === 401 ? 'رفض Copernicus بيانات OAuth. راجع CDSE_CLIENT_ID وCDSE_CLIENT_SECRET.' : `تعذر تسجيل الدخول إلى Copernicus (HTTP ${tokenResponse.status}).` }, 502, cors);
-    const mapMode = body.mode === 'map';
+    const mapMode = body.mode === 'map', seriesMode = body.mode === 'series';
     const mPerLat = 111320, mPerLon = 111320 * Math.cos(bbox[1] * Math.PI / 180);
     const before = mapMode && /^\d{4}-\d{2}-\d{2}$/.test(body.before || '') ? Date.parse(body.before + 'T00:00:00Z') : NaN;
-    const to = new Date(Number.isFinite(before) ? Math.min(before, Date.now()) : Date.now()), from = new Date(to.getTime() - (mapMode ? 45 : 75) * 86400000);
+    const to = new Date(Number.isFinite(before) ? Math.min(before, Date.now()) : Date.now()), from = new Date(to.getTime() - (mapMode ? 45 : seriesMode ? 92 : 75) * 86400000);
     const iso = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const statsRequest = {
-      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode ? 100 : 55, mosaickingOrder: 'leastCC' } }] },
+      input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode || seriesMode ? 100 : 55, mosaickingOrder: 'leastCC' } }] },
       aggregation: { timeRange: { from: iso(from), to: iso(to) }, aggregationInterval: { of: mapMode ? 'P1D' : 'P5D' }, lastIntervalBehavior: 'SHORTEN', resx: 10 / mPerLon, resy: 10 / mPerLat, evalscript: satelliteEvalscript() }
     };
     const statsResponse = await fetch('https://sh.dataspace.copernicus.eu/statistics/v1', {
@@ -216,6 +216,11 @@ async function runSatelliteAnalysis(request, env, cors) {
       noData: item.outputs?.indices?.bands?.B0?.stats?.noDataCount || 0
     })).filter(x => x.ndvi !== null && x.ndmi !== null && x.ndre !== null && x.samples > 0 && (x.validFraction === null || x.validFraction > 0)).sort((a,b) => String(b.interval?.from||'').localeCompare(String(a.interval?.from||'')));
     if (!valid.length) return json({ error: 'لم نعثر على صورة Sentinel-2 صافية وصالحة داخل حدود القطعة خلال آخر 75 يوماً. جرّب لاحقاً أو وسّع الفترة.' }, 404, cors);
+    if (seriesMode) {
+      const clear = item => item.samples - (item.noData || 0), top = Math.max(...valid.map(clear));
+      const series = valid.filter(item => clear(item) >= 0.5 * top).map(item => ({ date: item.interval.from.slice(0, 10), ndvi: item.ndvi, ndmi: item.ndmi, ndre: item.ndre })).reverse();
+      return json({ ok: true, mode: 'series', series }, 200, cors);
+    }
     if (mapMode) {
       // أحدث يوم تظهر فيه 70% على الأقل من أفضل تغطية صافية للقطعة
       const clear = item => item.samples - (item.noData || 0);
