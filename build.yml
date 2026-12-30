@@ -50,6 +50,8 @@ jobs:
           test -f android/app/src/main/assets/public/index.html
           node - <<'NODE'
           const fs = require('fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          if (pkg.name !== 'farm-manager-dz') throw new Error('Root package.json is not the app one (found "' + pkg.name + '"). desktop/package.json was probably uploaded over it: re-upload keeping the folder structure.');
           const firebase = JSON.parse(fs.readFileSync('firebase.json', 'utf8'));
           const cap = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
           if (firebase.hosting?.public !== 'www') throw new Error('Firebase Hosting source must remain www.');
