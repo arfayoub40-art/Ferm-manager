@@ -1,5 +1,5 @@
-/build/*
-!/build/.npmkeep
-
-# Never commit the private Android signing key
-release.keystore
+{
+  "projects": {
+    "default": "ferm-manager-dz"
+  }
+}
