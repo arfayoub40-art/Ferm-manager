@@ -301,9 +301,9 @@ tbody tr:hover{background:#e4f1e8}
 .auth-msg{font-size:var(--fs-small);line-height:1.6}
 }
 </style><style id="fertilizer-plan-styles">.fert-plan-title{max-width:850px;margin:8px auto 20px;text-align:center}.fert-plan-title label{display:block;font-weight:700;margin-bottom:8px}.fert-plan-title input{width:100%;text-align:center;font-size:clamp(17px,2.4vw,23px);font-weight:700;min-height:48px}.fertilizer-table{width:100%;min-width:720px;table-layout:fixed;border-collapse:collapse}.fertilizer-table th,.fertilizer-table td{border:1px solid var(--border,#cbd8ce);padding:7px;text-align:center;vertical-align:middle}.fertilizer-table th{background:#e8f0e9}.fertilizer-table input{width:100%;min-width:0;min-height:40px;text-align:center;padding:6px}.fertilizer-table td:nth-child(5) input{text-align:right}.fertilizer-table-wrap{overflow-x:auto}.fertilizer-plan .toolbar{flex-wrap:wrap}@media(max-width:700px){.fertilizer-table{min-width:680px}.fertilizer-plan .toolbar>*{flex:1 1 auto}}@media print{body:has(.fertilizer-plan) header,body:has(.fertilizer-plan) .side,body:has(.fertilizer-plan) .section-heading,body:has(.fertilizer-plan) #backToDashboard{display:none!important}body:has(.fertilizer-plan) #fertForm{display:block!important}body:has(.fertilizer-plan) .fertilizer-plan{border:0!important;box-shadow:none!important;padding:0!important}body:has(.fertilizer-plan) .fertilizer-table{min-width:0!important;width:100%!important}body:has(.fertilizer-plan) .fertilizer-table th,body:has(.fertilizer-plan) .fertilizer-table td{font-size:10px;padding:5px}body:has(.fertilizer-plan) .fertilizer-table input{border:0!important;background:transparent!important;min-height:0;padding:0;font-size:10px}body:has(.fertilizer-plan) .fertilizer-table td:last-child{display:none!important}body:has(.fertilizer-plan) .fertilizer-table th:last-child{display:none!important}}</style></head><body><header><div><h1>🌾 التسيير الفلاحي</h1><small>نظام إدارة ومتابعة النشاط الفلاحي</small></div><div class="syncbar"><span id="syncState"><i class="sync-dot"></i> غير متصل</span><span id="userEmail"></span><button id="logoutBtn" type="button">تسجيل الخروج</button></div></header><div class="auth-screen" id="authScreen"><div class="auth-card"><h2>🌾 التسيير الفلاحي</h2><p>سجّل الدخول للوصول إلى بيانات شركتك ومزامنتها بين الأجهزة.</p><input id="authEmail" type="email" autocomplete="email" placeholder="البريد الإلكتروني"><input id="authPassword" type="password" autocomplete="current-password" placeholder="كلمة المرور (6 أحرف على الأقل)"><div><button id="loginBtn">تسجيل الدخول</button></div><div id="authMsg" class="auth-msg"></div><small>تحتاج إلى اتصال بالإنترنت لأول تسجيل دخول أو إنشاء حساب. بعد ذلك يدعم التطبيق العمل دون اتصال على هذا الجهاز.</small></div></div><main class="wrap" id="appMain" style="display:none"><div class="layout"><section><aside class="side" id="nav" aria-label="أقسام التطبيق"></aside><div id="view"></div></section></div></main>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-auth-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script src="./vendor/firebase/firebase-app-compat.js"></script>
+<script src="./vendor/firebase/firebase-auth-compat.js"></script>
+<script src="./vendor/firebase/firebase-firestore-compat.js"></script>
 <script id="farm-store">
 // When localStorage is full, farm_* values overflow to IndexedDB. Existing data is never moved in advance.
 (function(){
@@ -336,6 +336,41 @@ tbody tr:hover{background:#e4f1e8}
   ok.onclick=()=>end(i.value);no.onclick=()=>end(null);d.oncancel=e=>{e.preventDefault();end(null);};i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();end(i.value);}};
   d.append(p,i,ok,' ',no);document.body.append(d);d.showModal();i.focus();i.select();
  });
+})();
+</script>
+<script id="farm-offline">
+// آخر توقعات طقس محفوظة (حتى 24 ساعة) عند غياب الأنترنت.
+(function(){
+ const real=window.fetch.bind(window);
+ window.fetch=async function(input,init){
+  const url=typeof input==='string'?input:(input&&input.url)||'';
+  if(!url.startsWith('https://api.open-meteo.com/'))return real(input,init);
+  const key='farm_wx_'+url;
+  try{
+   const res=await real(input,init);
+   if(res.ok){res.clone().text().then(body=>{
+     try{const old=Object.keys(localStorage).filter(k=>k.startsWith('farm_wx_'));if(old.length>60)old.forEach(k=>localStorage.removeItem(k));localStorage.setItem(key,JSON.stringify({at:Date.now(),body}));}catch(e){}
+   }).catch(()=>{});}
+   return res;
+  }catch(err){
+   let c=null;try{c=JSON.parse(localStorage.getItem(key)||'null');}catch(e){}
+   if(!c||Date.now()-c.at>24*60*60*1000)throw err;
+   window.farmNotice?.('دون اتصال: توقعات الطقس المعروضة محفوظة منذ '+new Date(c.at).toLocaleString('ar-DZ'));
+   return new Response(c.body,{status:200,headers:{'Content-Type':'application/json'}});
+  }
+ };
+ window.farmNotice=function(text){
+  let el=document.getElementById('farmNotice');
+  if(!el){el=document.createElement('div');el.id='farmNotice';el.setAttribute('role','status');el.style.cssText='position:fixed;bottom:12px;left:12px;right:12px;z-index:100001;background:#fff3df;color:#5b3e00;border:1px solid #dfbd75;border-radius:10px;padding:10px 14px;text-align:center';document.body.appendChild(el);}
+  el.textContent=text;clearTimeout(el._t);el._t=setTimeout(()=>el.remove(),7000);
+ };
+ // الكتابة في Firestore دون اتصال تُحفظ محلياً وتُرسل لاحقاً؛ لا ننتظر تأكيد الخادم.
+ window.farmWrite=function(promise){
+  if(navigator.onLine)return promise;
+  promise.catch(e=>window.alert('تعذرت مزامنة تعديل محفوظ: '+(e.message||e.code)));
+  window.farmNotice('حُفظ على هذا الجهاز وسيُرسل عند عودة الأنترنت.');
+  return Promise.resolve();
+ };
 })();
 </script>
 <script src="auth-rbac.js"></script>
@@ -371,6 +406,7 @@ function saveCentralAdminApiUrl(value){
 }
 function centralApiError(message,status){const e=new Error(message);if(status)e.status=status;return e;}
 async function centralAdminApi(path, payload={}){
+  if(!navigator.onLine) throw centralApiError('هذه العملية تحتاج إلى الإنترنت.');
   if(!CENTRAL_ADMIN_API_URL) throw centralApiError('لم يتم إعداد رابط Cloudflare Worker للإدارة المركزية بعد.');
   const user=firebase.auth().currentUser; if(!user) throw centralApiError('انتهت جلسة الدخول. سجّل الدخول مجدداً.',401);
   if(location.protocol==='file:') throw centralApiError('التطبيق مفتوح من ملف محلي (file://) فيكون Origin = null ويرفضه Worker لأسباب أمنية. شغّل التطبيق عبر http://localhost:8000 (راجع central-admin-worker/CORS_FIX_AND_DEPLOY_AR.txt).');
@@ -409,7 +445,7 @@ function showBranchLock(message='هذا الفرع موقوف من الإدار�
  showAuthMessage(message); setSyncState('الفرع موقوف — تم إيقاف الحفظ والمزامنة',false);
 }
 function showBranchActive(){if(branchAccess==='active'){const auth=document.getElementById('authScreen');if(auth&&activeUser&&activeSeasonId){auth.style.display='none';document.getElementById('appMain').style.display='block';setSyncState('الفرع نشط — المزامنة متاحة',navigator.onLine);}}}
-async function verifyBranchStatus(user,source='server'){
+async function verifyBranchStatus(user,source='server',allowCached=false){
  if(!branchId){branchAccess='legacy';return true;}
  const cachedKey='farm_branch_last_verified_'+String(branchId)+'_'+String(user?.uid||'');
  if(!navigator.onLine){
@@ -425,7 +461,10 @@ async function verifyBranchStatus(user,source='server'){
   branchAccess='active';window.farmCurrentWarehouseName=String(data.name||'مخزن الفرع');
   try{localStorage.setItem(cachedKey,JSON.stringify({active:true,managerUid:user.uid,name:window.farmCurrentWarehouseName,verifiedAt:new Date().toISOString()}));}catch(e){}
   showBranchActive();return true;
- }catch(err){branchAccess='unknown';showBranchLock('تعذر التحقق من حالة الفرع. تم إيقاف المزامنة حتى استعادة الاتصال والتحقق.');return false;}
+ }catch(err){
+  if(allowCached&&err&&err.code==='unavailable'){let c=null;try{c=JSON.parse(localStorage.getItem(cachedKey)||'null');}catch(e){}
+   if(c?.active===true&&c.managerUid===user?.uid){branchAccess='active';window.farmCurrentWarehouseName=String(c.name||'مخزن الفرع');showBranchActive();return true;}}
+  branchAccess='unknown';showBranchLock('تعذر التحقق من حالة الفرع. تم إيقاف المزامنة حتى استعادة الاتصال والتحقق.');return false;}
 }
 function watchBranchStatus(user){if(!branchId)return;const ref=window.firebaseDb.collection('branches').doc(branchId);branchStatusUnsub=ref.onSnapshot(snap=>{const d=snap.exists?(snap.data()||{}):{};if(!snap.exists||d.managerUid!==user.uid||d.status!=='active'){try{localStorage.removeItem('farm_branch_last_verified_'+String(branchId)+'_'+String(user?.uid||''));}catch(e){}showBranchLock();}else{branchAccess='active';window.farmCurrentWarehouseName=String(d.name||'مخزن الفرع');try{localStorage.setItem('farm_branch_last_verified_'+String(branchId)+'_'+String(user?.uid||''),JSON.stringify({active:true,managerUid:user.uid,name:window.farmCurrentWarehouseName,verifiedAt:new Date().toISOString()}));}catch(e){}showBranchActive();}},()=>{if(!navigator.onLine)return;branchAccess='unknown';showBranchLock('تعذر متابعة حالة الفرع. أوقف المزامنة حتى التحقق من الحالة.');});}
 
@@ -486,7 +525,8 @@ async function chooseFarmSeason(user,force=false){
         // الموسم الأول يستعمل سجلات النسخة الحالية دون نقل أو تغيير بياناتها.
         const legacy=items.length===0;
         const ref=seasonsRef.doc();
-        await ref.set({name,crop,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:user.uid,legacyData:legacy});
+        if(!navigator.onLine&&!items.length){msg.textContent='إنشاء أول موسم يحتاج إلى الإنترنت.';btn.disabled=false;return;}
+        await farmWrite(ref.set({name,crop,createdAt:firebase.firestore.FieldValue.serverTimestamp(),createdBy:user.uid,legacyData:legacy}));
         activeSeasonId=ref.id;activeSeasonName=name;activeSeasonLegacy=legacy;localStorage.setItem('farm_active_season_'+companyUid,ref.id);overlay.remove();resolve(ref.id);
       }catch(e){console.error(e);msg.textContent='تعذر إنشاء الموسم. تحقق من صلاحيات Firestore.';btn.disabled=false;}
     };
@@ -504,9 +544,8 @@ function addSeasonSwitchButton(){
     const name=(await askText('اسم الموسم الجديد',activeSeasonName)||'').trim();
     if(!name||name===activeSeasonName)return;
     if(branchId&&branchAccess!=='active'){alert('هذا الفرع موقوف أو لم يتم التحقق من حالته.');return;}
-    if(!navigator.onLine){alert('تعديل اسم الموسم يحتاج إلى اتصال بالإنترنت.');return;}
     r.disabled=true;
-    try{await window.firebaseDb.collection('users').doc(companyUid).collection('seasons').doc(activeSeasonId).update({name});activeSeasonName=name;b.textContent='الموسم: '+name;}
+    try{await farmWrite(window.firebaseDb.collection('users').doc(companyUid).collection('seasons').doc(activeSeasonId).update({name}));activeSeasonName=name;b.textContent='الموسم: '+name;}
     catch(e){alert('تعذر تعديل اسم الموسم: '+(e.code||e.message));}
     finally{r.disabled=false;}
   };
@@ -525,7 +564,10 @@ async function startCloudListeners(user){await window.farmStoreReady;
     const emailIds=[...new Set([encodeURIComponent(email),email].filter(Boolean))];
     // نبحث أولاً بواسطة UID الموثوق من Firebase Authentication.
     // هذا يمنع وثيقة بريد إلكتروني قديمة/مكررة من حجب عضوية المدير الصحيحة.
-    const membership=await Promise.race([
+    const membershipKey='farm_membership_'+user.uid;
+    let savedMembership=null;try{savedMembership=JSON.parse(localStorage.getItem(membershipKey)||'null');}catch(e){}
+    const useSaved=()=>({exists:true,data:()=>savedMembership});
+    const membership=(!navigator.onLine&&savedMembership)?useSaved():await Promise.race([
       (async()=>{
         let snap=null;
         try{snap=user.uid ? await directory.doc(user.uid).get() : null;}catch(err){if(!err||err.code!=='permission-denied')throw err;}
@@ -543,7 +585,7 @@ async function startCloudListeners(user){await window.farmStoreReady;
         return snap || {exists:false,data:()=>({})};
       })(),
       new Promise((_,reject)=>setTimeout(()=>reject(new Error('membership-timeout')),15000))
-    ]);
+    ]).catch(err=>{if(savedMembership&&(err.message==='membership-timeout'||err.code==='unavailable'))return useSaved();throw err;});
     if(membership.exists){
       const m=membership.data()||{};
       // لا نقبل أي وثيقة لا تطابق المستخدم الذي سجل الدخول.
@@ -553,6 +595,7 @@ async function startCloudListeners(user){await window.farmStoreReady;
       const normalizedRole=(['admin','مسؤول','مدير','مدير الشركة'].includes(rawRole))?'admin':rawRole;
       companyUid=m.ownerUid; currentRole=normalizedRole; branchId=String(m.branchId||'').trim()||null;
       currentPermissions=Array.isArray(m.permissions)?m.permissions:[]; currentAccess=(m.access&&typeof m.access==='object')?m.access:{}; window.currentWorkerName=String(m.name||'').trim();
+      try{localStorage.setItem(membershipKey,JSON.stringify({uid:user.uid,ownerUid:companyUid,role:currentRole,branchId:branchId||'',permissions:currentPermissions,access:currentAccess,name:window.currentWorkerName}));}catch(e){}
     }else{
       // توافق آمن مع حساب مالك الشركة القديم: نتحقق من وثيقة المستخدم الذاتية
       // ولا نمنح المدير إلا إذا كان role محفوظاً صراحةً كإحدى تسميات المدير.
@@ -567,9 +610,11 @@ async function startCloudListeners(user){await window.farmStoreReady;
       const ownRole=String(ownProfile?.role||'').trim();
       if(ownProfile && ['admin','مسؤول','مدير','مدير الشركة'].includes(ownRole)){
         companyUid=user.uid; currentRole='admin'; branchId=String(ownProfile.branchId||'').trim()||null; currentPermissions=[]; currentAccess={};
+        try{localStorage.setItem(membershipKey,JSON.stringify({uid:user.uid,ownerUid:user.uid,role:'admin',branchId:branchId||'',permissions:[],access:{}}));}catch(e){}
       }else{
         // رفض آمن: لا تمنح العضوية تلقائياً إذا لم توجد وثيقة دليل أو ملف مالك إداري.
         companyUid=null; currentRole='blocked'; currentPermissions=[]; currentAccess={};
+        try{localStorage.removeItem(membershipKey);}catch(e){}
         showAuthMessage('تعذر العثور على عضوية هذا الحساب في team_directory، ولم يُعثر على ملف مالك بصلاحية مدير في users. لا تغيّر قواعد الحماية؛ يلزم فحص وثائق الحساب.');
         setSyncState('الحساب غير مسجل في دليل الصلاحيات',false);
         document.getElementById('authScreen').style.display='flex';
@@ -617,7 +662,7 @@ async function startCloudListeners(user){await window.farmStoreReady;
     }
   }
   // التحقق من حالة الفرع من الخادم قبل فتح أي قسم أو تحميل الموسم.
-  if(branchId){if(!await verifyBranchStatus(user,'server'))return;watchBranchStatus(user);}
+  if(branchId){if(!await verifyBranchStatus(user,'server',true))return;watchBranchStatus(user);}
   // اختيار الموسم قبل فتح الواجهة الرئيسية
   activeSeasonId = await chooseFarmSeason(user);
   if(!activeSeasonId) return;
@@ -1403,9 +1448,9 @@ async function teamUsersView(){
  const permCell=x=>{const perms=Array.isArray(x.permissions)?x.permissions:[],acc=x.access||{};return groupNames.map(g=>{const items=modules.filter(m=>m[2]===g&&perms.includes(m[0]));if(!items.length)return '';return `<div style="margin:3px 0"><b>${esc(g)}:</b> ${items.map(([k,l])=>{const a=acc[collectionMap[k]||k]||{};const letters=[a.read&&'ع',a.create&&'إ',a.update&&'ت',a.delete&&'ح'].filter(Boolean).join(' ');return `<span class="pl-chip ok" title="ع=عرض إ=إضافة ت=تعديل ح=حذف">${esc(l)} <small>${letters}</small></span>`;}).join(' ')}</div>`;}).join('')||'—';};
  const list=async()=>{try{const snap=await membersRef.get();$('teamList').innerHTML=`<table><thead><tr><th>العامل</th><th>البريد</th><th>المنصب</th><th>المجموعات والأقسام <small>(ع عرض • إ إضافة • ت تعديل • ح حذف)</small></th><th>إجراء</th></tr></thead><tbody>${snap.docs.map(d=>{const x=d.data()||{};return `<tr><td>${esc(x.name||'—')}</td><td>${esc(x.email||'—')}</td><td>${esc(roleLabels[x.role]||x.roleLabel||'—')}</td><td>${permCell(x)}</td><td><button class="btn light" data-edit="${d.id}">تعديل</button> <button class="btn red" data-remove="${d.id}">إلغاء الحساب والصلاحية</button></td></tr>`}).join('')||'<tr><td colspan="5" class="empty">لا توجد حسابات عمال.</td></tr>'}</tbody></table>`;
  $('teamList').querySelectorAll('[data-edit]').forEach(btn=>btn.onclick=async()=>{const uid=btn.dataset.edit,snap=await membersRef.doc(uid).get();if(!snap.exists)return;const x=snap.data()||{};editingUid=uid;$('teamName').value=x.name||'';$('teamEmail').value=x.email||'';$('teamEmail').readOnly=true;$('teamPassword').value='';$('teamPassword').required=false;$('passwordHint').textContent='(اتركه فارغاً؛ لا يمكن تغيير كلمة المرور من هنا)';$('teamRole').value=['field','files','warehouse','worker'].includes(x.role)?x.role:'worker';const access=x.access||{};const permissions=Array.isArray(x.permissions)?x.permissions:[];for(const [k] of modules){const c=collectionMap[k]||k,per=access[c]||access[k]||null;setRow(k,permissions.includes(k),per||defaultAccess());} updateSummary();$('teamSubmit').textContent='حفظ تعديلات العامل';$('teamCancel').style.display='inline-flex';$('teamForm').scrollIntoView({behavior:'smooth',block:'start'});});
- $('teamList').querySelectorAll('[data-remove]').forEach(btn=>btn.onclick=async()=>{if(!confirm('سيتم حذف عضوية العامل ودليل دخوله من هذا الفرع، ولن يتم حذف بيانات التطبيق. حذف حساب Firebase Authentication نفسه يحتاج إجراءً إدارياً منفصلاً. هل تريد المتابعة؟'))return;try{const ref=membersRef.doc(btn.dataset.remove),snap=await ref.get(),x=snap.data()||{};const batch=db.batch();batch.delete(ref);if(x.email)batch.delete(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));await batch.commit();await list();}catch(e){alert('تعذر إزالة العامل: '+e.message);}});
+ $('teamList').querySelectorAll('[data-remove]').forEach(btn=>btn.onclick=async()=>{if(!navigator.onLine){alert('هذه العملية تحتاج إلى الإنترنت.');return;}if(!confirm('سيتم حذف عضوية العامل ودليل دخوله من هذا الفرع، ولن يتم حذف بيانات التطبيق. حذف حساب Firebase Authentication نفسه يحتاج إجراءً إدارياً منفصلاً. هل تريد المتابعة؟'))return;try{const ref=membersRef.doc(btn.dataset.remove),snap=await ref.get(),x=snap.data()||{};const batch=db.batch();batch.delete(ref);if(x.email)batch.delete(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));await batch.commit();await list();}catch(e){alert('تعذر إزالة العامل: '+e.message);}});
  }catch(e){$('teamList').textContent='تعذر تحميل العمال: '+e.message;}};
- $('cleanupOldWorkers').onclick=async()=>{if(!confirm('سيتم حذف عضويات العمال وصلاحياتهم من team_users وسجلات دخولهم المطابقة في team_directory لهذا الفرع فقط. لن تُحذف بيانات العمل أو حسابات المديرين أو إعدادات الأدوار العامة. هويات Firebase Authentication لا تُحذف بهذه العملية. هل تؤكد؟'))return;const btn=$('cleanupOldWorkers');btn.disabled=true;try{const members=await membersRef.get();const batchItems=[];members.docs.forEach(d=>{const x=d.data()||{};batchItems.push(membersRef.doc(d.id));if(x.email)batchItems.push(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));});for(let i=0;i<batchItems.length;i+=450){const batch=db.batch();batchItems.slice(i,i+450).forEach(ref=>batch.delete(ref));await batch.commit();}resetForm();await list();$('teamMsg').textContent='تمت إزالة عضويات العمال وصلاحياتهم وسجلات دخولهم المطابقة من Firestore. هويات Firebase Authentication لم تُحذف، وإعدادات الأدوار العامة بقيت كما هي.';}catch(err){alert('تعذر إكمال التنظيف: '+err.message);}finally{btn.disabled=false;}};
+ $('cleanupOldWorkers').onclick=async()=>{if(!navigator.onLine){alert('هذه العملية تحتاج إلى الإنترنت.');return;}if(!confirm('سيتم حذف عضويات العمال وصلاحياتهم من team_users وسجلات دخولهم المطابقة في team_directory لهذا الفرع فقط. لن تُحذف بيانات العمل أو حسابات المديرين أو إعدادات الأدوار العامة. هويات Firebase Authentication لا تُحذف بهذه العملية. هل تؤكد؟'))return;const btn=$('cleanupOldWorkers');btn.disabled=true;try{const members=await membersRef.get();const batchItems=[];members.docs.forEach(d=>{const x=d.data()||{};batchItems.push(membersRef.doc(d.id));if(x.email)batchItems.push(dir.doc(encodeURIComponent(String(x.email).trim().toLowerCase())));});for(let i=0;i<batchItems.length;i+=450){const batch=db.batch();batchItems.slice(i,i+450).forEach(ref=>batch.delete(ref));await batch.commit();}resetForm();await list();$('teamMsg').textContent='تمت إزالة عضويات العمال وصلاحياتهم وسجلات دخولهم المطابقة من Firestore. هويات Firebase Authentication لم تُحذف، وإعدادات الأدوار العامة بقيت كما هي.';}catch(err){alert('تعذر إكمال التنظيف: '+err.message);}finally{btn.disabled=false;}};
  $('teamForm').onsubmit=async e=>{e.preventDefault();const msg=$('teamMsg'),email=$('teamEmail').value.trim().toLowerCase(),name=$('teamName').value.trim(),password=$('teamPassword').value,role=$('teamRole').value,permissions=selectedSections(),access=readAccess();if(!permissions.length){msg.textContent='حدد مجموعة أو قسماً واحداً على الأقل.';return;}if(!Object.values(access).some(a=>a.read||a.create||a.update||a.delete)){msg.textContent='حدد صلاحية واحدة على الأقل.';return;}if(!editingUid&&!password){msg.textContent='أدخل كلمة مرور العامل.';return;}msg.textContent='جارٍ حفظ بيانات العامل...';$('teamSubmit').disabled=true;
  try{let uid=editingUid;if(!uid){let secondary=firebase.initializeApp(firebaseConfig,'teamCreator_'+Date.now());try{const cred=await secondary.auth().createUserWithEmailAndPassword(email,password);uid=cred.user.uid;await secondary.auth().signOut();}finally{await secondary.delete();}}
  const roleLabel=roleLabels[role],payload={uid,name,email,role,roleLabel,permissions,access,...(editingUid?{}:{createdAt:new Date().toISOString()}),updatedAt:new Date().toISOString()};const batch=db.batch();batch.set(membersRef.doc(uid),payload,{merge:true});batch.set(dir.doc(encodeURIComponent(email)),{...payload,ownerUid:owner,active:true},{merge:true});await batch.commit();msg.textContent=editingUid?'تم تحديث بيانات وصلاحيات العامل.':'تم إنشاء حساب العامل وربطه بالصلاحيات المحددة.';resetForm();await list();
@@ -1432,8 +1477,8 @@ async function tasksView(){
   const area=$('tasksContent'); if(!area)return;
   if(currentRole==='admin')area.innerHTML=`<form id="taskForm" class="form"><div class="field"><label>المستخدم</label><select id="taskTo" required><option value="">اختر المستخدم</option>${staff.map(x=>`<option value="${esc(x.uid)}" data-email="${esc(x.email||'')}" data-name="${esc(x.name||x.email||x.uid)}">${esc(x.name||x.email||x.uid)}</option>`).join('')}</select></div><div class="field"><label>عنوان المهمة</label><input id="taskTitle" required></div><div class="field"><label>تاريخ الاستحقاق (اختياري)</label><input id="taskDue" type="date"></div><div class="field" style="grid-column:1/-1"><label>التفاصيل</label><textarea id="taskDesc"></textarea></div><button class="btn">إرسال المهمة</button></form><p id="taskMsg" class="hint"></p><hr>`;
   area.innerHTML+=`<h3>${currentRole==='admin'?'جميع المهام':'مهامي'}</h3><div class="tablewrap"><table><thead><tr><th>المهمة</th><th>المستخدم</th><th>التاريخ</th><th>الحالة</th><th>ملاحظات / تحديث</th><th></th></tr></thead><tbody>${shown.sort((a,b)=>(b.createdAt||'').localeCompare(a.createdAt||'')).map(t=>`<tr><td><b>${esc(t.title)}</b><br>${esc(t.description||'')}<br><small>موعد: ${esc(t.dueDate||'—')}</small></td><td>${esc(t.assigneeName||'—')}</td><td>${esc((t.createdAt||'').slice(0,10))}</td><td>${esc(t.status||'جديدة')}</td><td>${esc(t.note||'—')}</td><td>${currentRole==='admin'?'<span>مراقبة</span>':`<button class="btn light" data-update="${esc(t.id)}">تحديث</button>`}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">لا توجد مهام</td></tr>'}</tbody></table></div>`;
-  if(currentRole==='admin'){$('taskForm').onsubmit=async e=>{e.preventDefault();let opt=$('taskTo').selectedOptions[0];let item={assigneeUid:opt.value,assigneeName:opt.dataset.name,assigneeEmail:opt.dataset.email,title:$('taskTitle').value.trim(),description:$('taskDesc').value.trim(),dueDate:$('taskDue').value,status:'جديدة',note:'',createdAt:new Date().toISOString(),createdBy:activeUser.uid};if(!item.title)return;try{await taskCol.add(item);tasksView()}catch(err){$('taskMsg').textContent='تعذر إرسال المهمة: '+err.message}}}
-  else area.querySelectorAll('[data-update]').forEach(b=>b.onclick=async()=>{let t=shown.find(x=>x.id===b.dataset.update);if(!t)return;let status=await askText('حالة المهمة: جديدة / قيد التنفيذ / مكتملة',t.status||'قيد التنفيذ');if(status===null)return;let note=await askText('ملاحظات أو تقرير الإنجاز',t.note||'');try{await taskCol.doc(t.id).update({status,note,updatedAt:new Date().toISOString()});tasksView()}catch(err){alert('تعذر تحديث المهمة: '+err.message)}});
+  if(currentRole==='admin'){$('taskForm').onsubmit=async e=>{e.preventDefault();let opt=$('taskTo').selectedOptions[0];let item={assigneeUid:opt.value,assigneeName:opt.dataset.name,assigneeEmail:opt.dataset.email,title:$('taskTitle').value.trim(),description:$('taskDesc').value.trim(),dueDate:$('taskDue').value,status:'جديدة',note:'',createdAt:new Date().toISOString(),createdBy:activeUser.uid};if(!item.title)return;try{await farmWrite(taskCol.add(item));tasksView()}catch(err){$('taskMsg').textContent='تعذر إرسال المهمة: '+err.message}}}
+  else area.querySelectorAll('[data-update]').forEach(b=>b.onclick=async()=>{let t=shown.find(x=>x.id===b.dataset.update);if(!t)return;let status=await askText('حالة المهمة: جديدة / قيد التنفيذ / مكتملة',t.status||'قيد التنفيذ');if(status===null)return;let note=await askText('ملاحظات أو تقرير الإنجاز',t.note||'');try{await farmWrite(taskCol.doc(t.id).update({status,note,updatedAt:new Date().toISOString()}));tasksView()}catch(err){alert('تعذر تحديث المهمة: '+err.message)}});
  }catch(e){$('tasksContent').textContent='تعذر تحميل المهام. تحقق من اتصال Firebase وقواعد Firestore: '+e.message}
 }
 

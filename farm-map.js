@@ -312,8 +312,8 @@
     document.body.appendChild(box);
     const info=box.querySelector('.info'),q=a=>box.querySelector(`[data-a="${a}"]`);
     const map=L.map(box.querySelector('.canvas')).setView(ALGERIA,6);
-    const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'}).addTo(map);
-    const streets=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap contributors'});
+    const satellite=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,crossOrigin:true,attribution:'Tiles © Esri, Maxar, Earthstar Geographics'}).addTo(map);
+    const streets=L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:true,attribution:'© OpenStreetMap contributors'});
     L.control.layers({'قمر صناعي':satellite,'خريطة':streets}).addTo(map);
     map.on('zoomend',()=>box.classList.toggle('far',map.getZoom()<15));
     map.createPane('fmIndex').style.zIndex=350;
