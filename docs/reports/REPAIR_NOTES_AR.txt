@@ -1,0 +1,20 @@
+إصدار إصلاح مشروع التسيير الفلاحي
+
+ما تم إصلاحه:
+1) إزالة مقاطع تسجيل Service Worker التي كانت مدرجة بالخطأ داخل HTML الخاص بتقرير المتابعة وتصدير Excel، وكانت تقطع تحليل JavaScript.
+2) إزالة مسار Service Worker غير الصحيح (service-worker.js) والإبقاء على تسجيل واحد صحيح للملف ./sw.js.
+3) تحديث ذاكرة Service Worker إلى farm-manager-v2 مع حذف النسخ القديمة عند التفعيل حتى لا تبقى الصفحة القديمة مخزنة.
+4) مزامنة ملفات index.html وsw.js إلى مجلد www وأصول Android بواسطة Capacitor.
+
+لم يتم تغيير firebaseConfig أو اسم مشروع Firebase أو بنية مجموعات البيانات أو حسابات المستخدمين.
+
+إعادة بناء APK على جهازك:
+- افتح مجلد farm-manager-android-project في Android Studio.
+- انتظر اكتمال Gradle Sync.
+- من Terminal داخل مجلد المشروع نفّذ: npm install
+- ثم: npx cap sync android
+- ثم من Android Studio: Build > Build Bundle(s) / APK(s) > Build APK(s).
+
+ملاحظة: لم يتم إرفاق APK جديد؛ بيئة الفحص الحالية لم تستطع تنزيل Gradle 8.11.1 بسبب عدم توفر اتصال إلى services.gradle.org. لا تستعمل APK القديم على أنه النسخة المصححة.
+
+الاختبار المنجز: اجتاز JavaScript المضمن فحص node --check، وتمت مزامنة أصول الويب إلى Android بنجاح عبر Capacitor.
