@@ -1,4 +1,4 @@
-const CACHE = 'farm-manager-v104';
+const CACHE = 'farm-manager-v106';
 const CORE = ['./', './index.html', './farmer.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json', './farm-map.js', './vendor/leaflet.js', './vendor/leaflet.css', './auth-rbac.js', './farmer-admin.js', './farmer.js', './farmer.webmanifest', './company-logo.jpg', './vendor/firebase/firebase-app-compat.js', './vendor/firebase/firebase-auth-compat.js', './vendor/firebase/firebase-firestore-compat.js', './vendor/images/layers-2x.png', './vendor/images/layers.png', './vendor/images/marker-icon-2x.png', './vendor/images/marker-icon.png', './vendor/images/marker-shadow.png'];
 // مربعات الخريطة التي شوهدت تبقى متاحة دون أنترنت.
 const TILES = 'farm-tiles-v1';
