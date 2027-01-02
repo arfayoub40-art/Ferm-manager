@@ -5,6 +5,6 @@ compatibility_date = "2026-12-16"
 [vars]
 FIREBASE_PROJECT_ID = "ferm-manager-dz"
 FIREBASE_WEB_API_KEY = "AIzaSyBrznylqMUa88VhSZuosPsmKb6f8ahMlOk"
-ALLOWED_ORIGINS = "https://ferm-manager-dz.web.app,https://ferm-manager-dz.firebaseapp.com,https://localhost,http://localhost,capacitor://localhost"
-# يسمح بـ http(s)://localhost و127.0.0.1 على أي منفذ أثناء التطوير. اجعلها "false" لإيقافه في الإنتاج.
-ALLOW_LOCALHOST_DEV = "true"
+ALLOWED_ORIGINS = "https://ferm-manager-dz.web.app,https://ferm-manager-dz.firebaseapp.com,https://localhost,http://localhost,capacitor://localhost,http://localhost:47831,http://localhost:47832,http://localhost:47833,http://localhost:47834,http://localhost:47835,http://localhost:47836,http://localhost:47837,http://localhost:47838,http://localhost:47839,http://localhost:47840,http://localhost:47841,http://localhost:47842,http://localhost:47843,http://localhost:47844,http://localhost:47845,http://localhost:47846,http://localhost:47847,http://localhost:47848,http://localhost:47849,http://localhost:47850"
+# تطبيق Windows يعمل على المنافذ 47831-47850 المضافة أعلاه؛ أي منفذ localhost آخر مرفوض.
+ALLOW_LOCALHOST_DEV = "false"

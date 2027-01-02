@@ -52,3 +52,6 @@ W=https://farm-manager-dz-central.farm-manager-dz.workers.dev
 
 ملاحظة: استعمل منفذاً غير 8080 مع Firebase Emulator لأنه يشغل Firestore على 8080 (firebase.json). أي منفذ يعمل مع الـ Worker.
 اسم الخدمة في wrangler.toml أصبح farm-manager-dz-central ليطابق الخدمة المنشورة.
+
+
+تحديث 2027-01-01: ALLOW_LOCALHOST_DEV="false"، ومنافذ تطبيق Windows (47831-47850) مضافة إلى ALLOWED_ORIGINS. أعد نشر الخدمة: npx wrangler deploy
