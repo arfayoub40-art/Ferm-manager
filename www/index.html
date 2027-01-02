@@ -4740,4 +4740,34 @@ if(typeof showPlotCard==='function'){const base=showPlotCard;showPlotCard=functi
    const b=document.createElement('button');b.type='button';b.className='btn light';b.textContent='🎤 إملاء';b.style.marginTop='4px';b.onclick=()=>start(field,b);field.after(b);});},800);
 })();
 </script>
+<style id="fert-editor-grid">
+/* محرر برنامج التسميد: جدول بخانات واضحة مثل الورقة المطبوعة، ويُكتب داخله مباشرة */
+@media screen{
+#view #fertForm .fertilizer-table-wrap{overflow-x:auto!important}
+#view #fertForm #fertTable{display:table!important;width:100%!important;min-width:640px!important;table-layout:fixed!important;border-collapse:collapse!important;background:#fff;color:#17251d}
+#view #fertForm #fertTable thead{display:table-header-group!important}
+#view #fertForm #fertTable tbody{display:table-row-group!important}
+#view #fertForm #fertTable tr{display:table-row!important;margin:0!important;padding:0!important;box-shadow:none!important}
+#view #fertForm #fertTable th,#view #fertForm #fertTable td{display:table-cell!important;border:2px solid #24382d!important;border-radius:0!important;padding:0!important;text-align:center!important;vertical-align:middle!important;height:48px}
+#view #fertForm #fertTable th{background:#dcebe1!important;color:#0f4a31!important;font-size:15px}
+#view #fertForm #fertTable td::before{content:none!important}
+#view #fertForm #fertTable td input,#view #fertForm #fertTable td select{width:100%!important;height:46px!important;min-height:0!important;margin:0!important;border:0!important;border-radius:0!important;background:transparent!important;color:inherit!important;text-align:center!important;font-size:15px!important;font-weight:700;padding:0 4px!important}
+#view #fertForm #fertTable td input:focus,#view #fertForm #fertTable td select:focus{outline:3px solid #1c7c4d!important;outline-offset:-3px;background:#fffbe6!important}
+#view #fertForm #fertTable th:nth-child(1){width:23%}#view #fertForm #fertTable th:nth-child(2){width:27%}#view #fertForm #fertTable th:nth-child(3){width:11%}#view #fertForm #fertTable th:nth-child(4){width:11%}#view #fertForm #fertTable th:nth-child(5){width:18%}#view #fertForm #fertTable th:nth-child(6){width:10%}
+#view #fertForm #fertTable td button{display:block;width:calc(100% - 6px)!important;min-height:0!important;margin:2px 3px!important;padding:2px!important;font-size:12px!important}
+}
+/* الهاتف: أربعة أعمدة مثل الورقة وزر حذف، دون سحب جانبي. الوحدة تُملأ تلقائياً */
+@media screen and (max-width:700px){
+#view #fertForm #fertTable{min-width:0!important}
+#view #fertForm #fertTable th:nth-child(3),#view #fertForm #fertTable td:nth-child(3){display:none!important}
+#view #fertForm #fertTable th:nth-child(1){width:27%}#view #fertForm #fertTable th:nth-child(2){width:32%}#view #fertForm #fertTable th:nth-child(4){width:15%}#view #fertForm #fertTable th:nth-child(5){width:17%}#view #fertForm #fertTable th:nth-child(6){width:9%}
+#view #fertForm #fertTable th{font-size:12px}
+#view #fertForm #fertTable th:nth-child(6){font-size:0}
+#view #fertForm #fertTable td input,#view #fertForm #fertTable td select{font-size:12px!important;padding:0 1px!important}
+#view #fertForm #fertTable input[type=date]::-webkit-calendar-picker-indicator{display:none}
+#view #fertForm #fertTable td:nth-child(6) button{font-size:0!important;height:22px}
+#view #fertForm #fertTable td:nth-child(6) button:first-of-type::after{content:'✕';font-size:14px}
+#view #fertForm #fertTable td:nth-child(6) button:nth-of-type(2)::after{content:'⧉';font-size:14px}
+}
+</style>
 </body></html>

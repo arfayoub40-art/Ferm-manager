@@ -27,6 +27,6 @@ for (const path of ['www/icon-192.png','www/icon-512.png']) {
   assert.ok(fs.existsSync(new URL(path, root)), `${path} must exist in Hosting payload`);
   assert.ok(fs.existsSync(new URL(`android/app/src/main/assets/public/${path.slice(4)}`, root)), `${path} must exist in Android payload`);
 }
-assert.match(sw, /farm-manager-v92/, 'new service worker cache must invalidate the old app shell');
+assert.match(sw, /farm-manager-v104/, 'new service worker cache must invalidate the old app shell');
 assert.ok(sw.includes("'./icon-192.png'") && sw.includes("'./icon-512.png'"), 'desktop app icons must be precached');
 console.log('Sync/PWA regression tests passed: durable cache, real-time metadata, conflict-safe writes, branch suspension safety and desktop installation.');
