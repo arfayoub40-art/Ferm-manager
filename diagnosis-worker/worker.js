@@ -197,6 +197,7 @@ async function runSatelliteAnalysis(request, env, cors) {
     const mPerLat = 111320, mPerLon = 111320 * Math.cos(bbox[1] * Math.PI / 180);
     const before = mapMode && /^\d{4}-\d{2}-\d{2}$/.test(body.before || '') ? Date.parse(body.before + 'T00:00:00Z') : NaN;
     const to = new Date(Number.isFinite(before) ? Math.min(before, Date.now()) : Date.now()), from = new Date(to.getTime() - (mapMode ? 45 : seriesMode ? 92 : 75) * 86400000);
+    from.setUTCHours(0, 0, 0, 0); // الفترات اليومية تبدأ من منتصف الليل، وإلا يُنسب التصوير إلى اليوم السابق
     const iso = d => d.toISOString().replace(/\.\d{3}Z$/, 'Z');
     const statsRequest = {
       input: { bounds: { bbox, geometry: body.geometry, properties: { crs: 'http://www.opengis.net/def/crs/OGC/1.3/CRS84' } }, data: [{ type: 'sentinel-2-l2a', dataFilter: { timeRange: { from: iso(from), to: iso(to) }, maxCloudCoverage: mapMode || seriesMode ? 100 : 55, mosaickingOrder: 'leastCC' } }] },
