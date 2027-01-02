@@ -96,7 +96,7 @@
     for(let i=0;i<w*h;i++)if(pixels[i*4+3]>127)values[i]=pixels[i*4+cfg.ch]/255*1.2-.2;
     const sorted=values.filter(v=>v!==null).sort((a,b)=>a-b);
     if(!sorted.length)return null;
-    const median=sorted[Math.floor(sorted.length/2)],limit=Math.max(cfg.floor,median-cfg.delta);
+    const median=sorted[Math.floor(sorted.length/2)],limit=median<cfg.floor?median-cfg.delta:Math.max(cfg.floor,median-cfg.delta); // أرض عارية: تُظهر الفروق فقط، لا القطعة كلها
     const bad=values.map(v=>!rule.off&&v!==null&&v<limit),seen=new Array(w*h).fill(false),zones=[];
     const pixelHa=((bbox[2]-bbox[0])*111320*Math.cos(bbox[1]*Math.PI/180)/w)*((bbox[3]-bbox[1])*111320/h)/10000;
     for(let start=0;start<w*h;start++){
@@ -110,7 +110,7 @@
       zones.push({lat:bbox[3]-cy*(bbox[3]-bbox[1]),lng:bbox[0]+cx*(bbox[2]-bbox[0]),areaHa:cells.length*pixelHa,side:side.trim()||'الوسط',mean:cells.reduce((s,i)=>s+values[i],0)/cells.length,cells:cells.length,idx:cells});
     }
     zones.sort((a,b)=>b.cells-a.cells);
-    return {values,median,zones,badPercent:Math.round(100*bad.filter(Boolean).length/sorted.length),coverage:sorted.length};
+    return {limit:rule.off?-Infinity:limit,values,median,zones,badPercent:Math.round(100*bad.filter(Boolean).length/sorted.length),coverage:sorted.length};
   }
   window.farmAnalyzeGrid=analyzeGrid;
   /* حدود المنطقة = أضلاع البكسلات التي لا يجاورها بكسل من نفس المنطقة */
@@ -134,7 +134,7 @@
     return {c,g,scale,points};
   }
   const inside=(x,y,pts)=>pts.reduce((r,[xi,yi],i)=>{const [xj,yj]=pts[(i+pts.length-1)%pts.length];return (yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi?!r:r;},false);
-  function colorImage(d,key,values,boundary){
+  function colorImage(d,key,values,boundary,limit){
     const {width:w,height:h}=d,{c,g,scale,points}=surface(d,boundary),breaks=INDICES[key].breaks;
     const stops=[breaks[0]-.1,(breaks[0]+breaks[1])/2,(breaks[1]+breaks[2])/2,(breaks[2]+breaks[3])/2,breaks[3]+.1];
     // مد القيم إلى البكسلات خارج الحدود فقط حتى يصل اللون إلى حافة القطعة (الغيوم داخلها تبقى شفافة)
@@ -148,7 +148,8 @@
       for(const [cx,cy] of [[x0,y0],[x0+1,y0],[x0,y0+1],[x0+1,y0+1]]){
         if(cx<0||cy<0||cx>=w||cy>=h)continue;const v=full[cy*w+cx];if(v===null)continue;
         const k=(1-Math.abs(fx-cx))*(1-Math.abs(fy-cy));sum+=v*k;weight+=k;}
-      if(!weight)continue;const v=sum/weight;let j=0;while(j<3&&v>stops[j+1])j++;
+      if(!weight)continue;const v=sum/weight;
+      if(limit!==undefined){if(v>=limit)continue;const gap=limit-v,color=gap<.05?[255,214,0]:gap<.12?[255,128,0]:[214,0,0];out.data.set([...color,255],(y*c.width+x)*4);continue;}let j=0;while(j<3&&v>stops[j+1])j++;
       const t=Math.min(1,Math.max(0,(v-stops[j])/(stops[j+1]-stops[j]))),o=(y*c.width+x)*4;
       for(let k=0;k<3;k++)out.data[o+k]=rgb[j][k]+(rgb[j+1][k]-rgb[j][k])*t;out.data[o+3]=255;
     }
@@ -410,7 +411,7 @@
       },()=>{info.textContent='تعذر تحديد موقعك. فعّل GPS.';},{enableHighAccuracy:true});
     }
     if(!picking){
-      q('layer').value=[...Object.keys(INDICES),'rgb'].find(k=>k===read('farm_map_layer'))||(read('farm_map_layer')===''?'':'ndvi');
+      q('layer').value=[...Object.keys(INDICES),'rgb'].find(k=>k===read('farm_map_layer_v3'))??'rgb';
       q('auto').checked=read(AUTO_KEY)!=='0';q('auto').onchange=()=>write(AUTO_KEY,q('auto').checked?'1':'0');
     }
     const visiblePlots=()=>get('land_plots').filter(hasGps).filter(p=>plotInRegion(p,region.value)).filter(p=>{const f=q('filter')?.value||'',h=health(p);return f==='overdue'?h.overdue:!f||h.status===f;});
@@ -429,7 +430,7 @@
       for(const p of plots){
         const d=viewDate?viewed.get(p.id+'|'+viewDate):saved(p);if(!d)continue;
         const index=key==='rgb'?'ndvi':key;
-        let r,url;try{await decode(d);r=analyzeGrid(d,index,stageOf(p,d.date));if(!r)continue;url=key==='rgb'?(d.rgb?await trueColorImage(d,boundaryOf(p)):null):colorImage(d,key,r.values,boundaryOf(p));}catch(e){continue;}
+        let r,url;try{await decode(d);r=analyzeGrid(d,index,stageOf(p,d.date));if(!r)continue;url=key==='rgb'?(d.rgb?await trueColorImage(d,boundaryOf(p)):null):colorImage(d,key,r.values,boundaryOf(p),r.limit);}catch(e){continue;}
         if(id!==drawId||!box.isConnected)return;
         if(!r)continue;
         const bounds=[[d.bbox[1],d.bbox[0]],[d.bbox[3],d.bbox[2]]];
@@ -554,13 +555,42 @@
         const h=health(p);
         if(filter==='overdue'?!h.overdue:filter&&h.status!==filter)return;
         points.push(pos(p));
-        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:key&&saved(p)?0:.35,bubblingMouseEvents:true}).bindPopup(popup(p)).addTo(markers);
+        const visibleBoundary=p.boundary?.length>2?p.boundary:circleBoundary(p);if(visibleBoundary?.length>2)L.polygon(visibleBoundary.map(x=>[x.lat,x.lng]),{color:COLORS[h.status]||COLORS.none,weight:p.boundary?.length>2?3:2,dashArray:p.boundary?.length>2?null:'6 6',fillOpacity:0,bubblingMouseEvents:true}).bindPopup(popup(p)).on('contextmenu',e=>editShape(e,p)).addTo(markers);
         L.tooltip({permanent:true,direction:'top',className:'fm-label',interactive:false}).setLatLng(boundaryOf(p)?[Math.max(...boundaryOf(p).map(b=>Number(b.lat))),Number(p.gps_lng)]:pos(p)).setContent(`<b>${esc(p.plot_code||p.plot_name||'—')}</b><span>${esc(p.farmer||'')}</span>`).addTo(markers);
-        L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).addTo(markers);
+        L.circleMarker(pos(p),{radius:10,color:h.overdue?'#000':'#fff',weight:2,fillColor:COLORS[h.status]||COLORS.none,fillOpacity:.9,bubblingMouseEvents:false}).bindPopup(popup(p)).on('contextmenu',e=>editShape(e,p)).addTo(markers);
       });
       if(fit&&points.length)if(points.length===1)map.setView(points[0],18);else if(points.length>1)map.fitBounds(points,{padding:[30,30],maxZoom:18});
       if(!picking&&!points.length)info.textContent='لا توجد قطع بإحداثيات GPS ضمن هذا العرض. استعمل «تحديد/تغيير موقع قطعة».';
       if(!picking)paintIndices(shown,key,id);
+    }
+
+    // تعديل الحدود: زر يمين أو ضغط مطول على القطعة، ثم سحب الأركان أو القطعة كاملة
+    let editing=null;
+    function editShape(e,p){
+      L.DomEvent.stop(e);if(!canPlace||picking||editing)return;
+      let pts=(p.boundary?.length>2?p.boundary:circleBoundary(p))?.map(x=>({lat:Number(x.lat),lng:Number(x.lng)}));
+      if(!pts){alert('أدخل مساحة القطعة أو ارسم حدودها أولاً.');return;}
+      if(pts.length>24){const all=pts;pts=Array.from({length:24},(_,i)=>all[Math.floor(i*all.length/24)]);}
+      map.closePopup();editing=L.layerGroup().addTo(map);
+      const shape=L.polygon(pts.map(x=>[x.lat,x.lng]),{color:'#00b7ff',weight:4,fillOpacity:0}).addTo(editing),bar=document.createElement('div');
+      bar.dir='rtl';bar.style.cssText='position:absolute;z-index:1200;bottom:12px;left:8px;right:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:#fff;color:#17251d;padding:10px;border-radius:12px;box-shadow:0 4px 18px #0006';
+      const label=document.createElement('b');label.style.flex='1';
+      const center=()=>({lat:pts.reduce((n,x)=>n+x.lat,0)/pts.length,lng:pts.reduce((n,x)=>n+x.lng,0)/pts.length});
+      const update=()=>{shape.setLatLngs(pts.map(x=>[x.lat,x.lng]));label.textContent='✥ اسحب المربع الأوسط لنقل القطعة، أو النقاط لتصحيح الأركان — '+polygonHectares(pts)+' هكتار';};
+      const handle=(at,big)=>L.marker([at.lat,at.lng],{draggable:true,icon:L.divIcon({className:'',iconSize:[big?34:22,big?34:22],html:`<div style="width:100%;height:100%;box-sizing:border-box;border:3px solid #00b7ff;background:#fff;border-radius:${big?'6px':'50%'}"></div>`})}).addTo(editing);
+      const corners=pts.map((pt,i)=>{const m=handle(pt);m.on('drag',()=>{const c=m.getLatLng().wrap();pts[i]={lat:c.lat,lng:c.lng};update();middle.setLatLng(center());});return m;});
+      const middle=handle(center(),true);let last=center();
+      middle.on('dragstart',()=>last=center());
+      middle.on('drag',()=>{const c=middle.getLatLng(),dy=c.lat-last.lat,dx=c.lng-last.lng;pts=pts.map(x=>({lat:x.lat+dy,lng:x.lng+dx}));last={lat:c.lat,lng:c.lng};corners.forEach((m,i)=>m.setLatLng(pts[i]));update();});
+      const end=()=>{editing.remove();editing=null;bar.remove();};
+      const button=(text,run)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.style.cssText='padding:9px 16px;border-radius:9px;border:1px solid #0f4a31;cursor:pointer';b.onclick=run;bar.append(b);return b;};
+      bar.append(label);
+      const ok=button('💾 حفظ',async()=>{ok.disabled=true;const c=center(),now=new Date().toISOString();
+        try{const done=await put('land_plots',get('land_plots').map(x=>String(x.id)===String(p.id)?{...x,boundary:pts,boundary_area:polygonHectares(pts),boundary_method:'manual_drag',gps_lat:c.lat.toFixed(6),gps_lng:c.lng.toFixed(6),boundary_updated_at:now,updatedAt:now}:x));
+          if(done===false)alert('حُفظ التعديل على الجهاز ولم تتم مزامنته بعد.');end();draw(false);}
+        catch(err){ok.disabled=false;alert('تعذر الحفظ: '+(err?.message||err));}});
+      button('✖ إلغاء',end);
+      map.getContainer().append(bar);L.DomEvent.disableClickPropagation(bar);update();map.fitBounds(shape.getBounds(),{padding:[60,90],maxZoom:18,animate:false});
     }
 
     if(canPlace)get('land_plots').forEach(p=>{const o=document.createElement('option');o.value=p.id;o.textContent=`${hasGps(p)?'✔':'✖'} ${name(p)} — ${p.farmer||''}`;q('place').appendChild(o);});
@@ -684,12 +714,26 @@
       q('tour').onclick=toggleTour;
       q('opacity').oninput=()=>draw(false);
       setTimeout(()=>autoRefresh(null,3600000),800);
-      q('layer').onchange=()=>{write('farm_map_layer',q('layer').value);draw(false);};
+      q('layer').onchange=()=>{write('farm_map_layer_v3',q('layer').value);draw(false);};
       q('refresh').onclick=()=>{
         const plots=visiblePlots().filter(boundaryOf).sort((a,b)=>String(saved(a)?.date||'').localeCompare(String(saved(b)?.date||''))).slice(0,20);
         if(!plots.length){info.textContent='لا توجد قطع لها حدود في هذا العرض.';return;}
         if(confirm(`جلب صور الأقمار الصناعية لـ ${plots.length} قطعة؟`))refresh(plots);
       };
+    }
+    // رسم الحدود بالمشي حول القطعة
+    if(options.polygon&&q('ok')){
+      let walk=null,lock=null;const b=document.createElement('button');b.type='button';b.textContent='🚶 ارسم بالمشي';
+      const stop=()=>{if(walk!==null)navigator.geolocation.clearWatch(walk);walk=null;lock?.release?.();lock=null;b.textContent='🚶 ارسم بالمشي';};
+      b.onclick=async()=>{if(walk!==null){stop();return;}if(!navigator.geolocation){info.textContent='تحديد الموقع غير متاح على هذا الجهاز.';return;}
+        if(corners.length&&!confirm('مسح النقاط الحالية والبدء بالمشي؟'))return;corners.length=0;outline.setLatLngs([]);b.textContent='⏹ إنهاء المشي';
+        try{lock=await navigator.wakeLock?.request('screen');}catch(e){}
+        walk=navigator.geolocation.watchPosition(pos=>{if(!map.getContainer().isConnected){stop();return;}
+          const c={lat:pos.coords.latitude,lng:pos.coords.longitude},acc=Math.round(pos.coords.accuracy),last=corners[corners.length-1];
+          if(acc<=15&&(!last||map.distance(last,c)>=5)){corners.push(c);outline.setLatLngs(corners.map(x=>[x.lat,x.lng]));map.panTo(c);}
+          info.textContent=`🚶 ${corners.length} نقطة — دقة GPS ±${acc} م${acc>15?' (ضعيفة، انتظر)':''}${corners.length>2?' — '+polygonHectares(corners)+' هكتار':''}`;
+        },()=>{info.textContent='تعذر تحديد الموقع، تحقق من إذن GPS.';stop();},{enableHighAccuracy:true,maximumAge:0});};
+      q('ok').addEventListener('click',stop);q('close')?.addEventListener('click',stop);q('ok').parentElement.append(b);
     }
     if(q('ok'))q('ok').onclick=()=>{if(options.polygon){if(corners.length<3){info.textContent='حدد ثلاثة أركان على الأقل.';return;}options.polygon(corners,circleArea??polygonHectares(corners));close();return;}if(!picked){info.textContent='اختر موقعاً أولاً.';return;}options.pick(picked[0],picked[1],accuracy);close();};
     draw(true);

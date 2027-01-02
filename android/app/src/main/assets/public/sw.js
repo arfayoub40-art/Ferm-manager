@@ -1,4 +1,4 @@
-const CACHE = 'farm-manager-v92';
+const CACHE = 'farm-manager-v104';
 const CORE = ['./', './index.html', './farmer.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './app-version.js', './app-version.json', './farm-map.js', './vendor/leaflet.js', './vendor/leaflet.css', './auth-rbac.js', './farmer-admin.js', './farmer.js', './farmer.webmanifest', './company-logo.jpg', './vendor/firebase/firebase-app-compat.js', './vendor/firebase/firebase-auth-compat.js', './vendor/firebase/firebase-firestore-compat.js', './vendor/images/layers-2x.png', './vendor/images/layers.png', './vendor/images/marker-icon-2x.png', './vendor/images/marker-icon.png', './vendor/images/marker-shadow.png'];
 // مربعات الخريطة التي شوهدت تبقى متاحة دون أنترنت.
 const TILES = 'farm-tiles-v1';
@@ -33,8 +33,10 @@ self.addEventListener('fetch', event => {
   if (TILE_HOSTS.includes(url.hostname)) {
     event.respondWith((async () => {
       const cache = await caches.open(TILES), cached = await cache.match(request);
-      if (cached) return cached;
-      const response = await fetch(request);
+      // الشبكة أولاً حتى تتجدد صور الخريطة؛ المخزنة تُستعمل دون اتصال فقط
+      let response;
+      try { response = await fetch(request, { cache: 'no-cache' }); } catch (error) { if (cached) return cached; throw error; }
+      if (!response.ok && cached) return cached;
       if (response.ok) {
         await cache.put(request, response.clone());
         const keys = await cache.keys();
