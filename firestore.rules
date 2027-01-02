@@ -143,6 +143,16 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // Shared settings: map drawings, measurement limits, PV staff names.
+      match /shared_settings/{settingId} {
+        allow read: if isMember(userId);
+        allow create, update: if settingId in ['pv_staff', 'limits', 'mapmarks']
+          && (isAdmin(userId) || hasAction(userId, 'field_visits', 'update'))
+          && request.resource.data.value is string
+          && request.resource.data.value.size() < 500000;
+        allow delete: if isAdmin(userId);
+      }
+
       // Seasons are visible to members; only the admin manages them.
       match /seasons/{seasonId} {
         allow read: if isMember(userId);
