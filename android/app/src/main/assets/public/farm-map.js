@@ -1,3 +1,6 @@
+// إذا فشل GPS الدقيق (داخل مبنى مثلاً) نحاول مرة ثانية بموقع تقريبي، وتظهر دقته للمستخدم
+(()=>{const g=typeof navigator!=='undefined'&&navigator.geolocation;if(!g||g.__farmFallback)return;const base=g.getCurrentPosition.bind(g);
+  try{g.getCurrentPosition=(ok,fail,opts)=>base(ok,err=>{if(err&&err.code!==1&&opts?.enableHighAccuracy)base(ok,fail,{enableHighAccuracy:false,timeout:15000,maximumAge:120000});else fail?.(err);},opts);g.__farmFallback=true;}catch(e){console.warn(e);}})();
 /* خريطة المزارع + متابعة الصحة النباتية ميدانياً. تعتمد على get/put/canSee/canDoAction/visitMatchesPlot من index.html. */
 (function(){
   'use strict';
@@ -700,7 +703,9 @@
         map.setView([lat,lng],17);
         if(picking)setPick(lat,lng,acc);
         else{L.circle([lat,lng],{radius:acc,color:'#1565c0'}).addTo(map);info.textContent=`موقعك الحالي (الدقة ${acc} م).`;}
-      },()=>{info.textContent='تعذر تحديد الموقع. فعّل GPS واسمح للتطبيق بالوصول إلى الموقع.';},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
+      },err=>{info.textContent=err?.code===1?'التطبيق ممنوع من الموقع: اسمح له من إعدادات الهاتف ← التطبيقات ← الأذونات ← الموقع.'
+        :/Electron/.test(navigator.userAgent)?'تطبيق Windows لا يوفر تحديد الموقع. استعمل الهاتف، أو ابحث عن المكان في الخريطة.'
+        :'تعذر تحديد الموقع: شغّل GPS واخرج إلى مكان مفتوح ثم أعد المحاولة.';},{enableHighAccuracy:true,timeout:20000,maximumAge:0});
     };
     if(q('filter'))q('filter').onchange=()=>draw(true);
     if(!picking){
@@ -715,6 +720,11 @@
       q('opacity').oninput=()=>draw(false);
       setTimeout(()=>autoRefresh(null,3600000),800);
       q('layer').onchange=()=>{write('farm_map_layer_v3',q('layer').value);draw(false);};
+      // فتح نفس المكان في متصفح Copernicus لرؤية آخر مرور للقمر حتى لو كان غائماً
+      if(q('refresh')&&!q('cdse')){const b=document.createElement('button');b.type='button';b.textContent='🛰️ Copernicus';b.title='أحدث صور Sentinel-2';
+        b.onclick=()=>{const c=map.getCenter().wrap(),from=new Date(Date.now()-10*864e5).toISOString().slice(0,10),to=new Date().toISOString().slice(0,10);
+          window.open(`https://browser.dataspace.copernicus.eu/?zoom=${Math.round(map.getZoom())}&lat=${c.lat.toFixed(5)}&lng=${c.lng.toFixed(5)}&datasetId=S2_L2A_CDAS&layerId=1_TRUE_COLOR&fromTime=${from}T00%3A00%3A00.000Z&toTime=${to}T23%3A59%3A59.999Z`,'_blank','noopener');};
+        b.dataset.a='cdse';q('refresh').after(b);}
       q('refresh').onclick=()=>{
         const plots=visiblePlots().filter(boundaryOf).sort((a,b)=>String(saved(a)?.date||'').localeCompare(String(saved(b)?.date||''))).slice(0,20);
         if(!plots.length){info.textContent='لا توجد قطع لها حدود في هذا العرض.';return;}
